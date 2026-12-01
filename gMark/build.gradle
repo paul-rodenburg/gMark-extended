@@ -96,7 +96,7 @@ project(':cli'){
 	}
 
 	eclipse.project.name = 'gMark-CLI'
-	application.mainClass = 'dev.roanh.gmark.Main'
+	application.mainClass = 'dev.roanh.gmark.cli.Main'
 
 	shadowJar{
 		mergeServiceFiles()

@@ -43,9 +43,9 @@ import dev.roanh.gmark.eval.PropertyGraphQueryResult;
 import dev.roanh.gmark.eval.ReachabilityQueryEvaluator;
 import dev.roanh.gmark.eval.ResultGraph;
 import dev.roanh.gmark.lang.QueryLanguage;
+import dev.roanh.gmark.lang.QueryLanguageSyntax;
 import dev.roanh.gmark.lang.ReachabilityQueryLanguageSyntax;
-import dev.roanh.gmark.lang.gql.GQL;
-import dev.roanh.gmark.lang.gql.ParserGQL;
+import dev.roanh.gmark.lang.pgq.PGQ;
 import dev.roanh.gmark.type.schema.Predicate;
 import dev.roanh.gmark.util.Util;
 import dev.roanh.gmark.util.graph.generic.IntGraph;
@@ -70,9 +70,9 @@ public final class EvaluatorClient extends CommandLineClient{
 	private EvaluatorClient(){
 		super(
 			"evaluate",
-			Option.builder("l").longOpt("language").hasArg().argName("query language").desc("The query language for the queries to execute (cpq, rpq or gql).").build(),
+			Option.builder("l").longOpt("language").hasArg().argName("query language").desc("The query language for the queries to execute (cpq, rpq, gql or pgq).").build(),
 			Option.builder("g").longOpt("graph").hasArg().argName("data").desc("The database graph file.").build(),
-			Option.builder("w").longOpt("workload").hasArg().argName("file").desc("The query workload to run, one GQL statement or 'source, query, target' record per line.").build(),
+			Option.builder("w").longOpt("workload").hasArg().argName("file").desc("The query workload to run, one GQL or SQL/PGQ statement or 'source, query, target' record per line.").build(),
 			Option.builder("s").longOpt("source").hasArg().argName("source").desc("Optionally the bound source node for the query.").build(),
 			Option.builder("q").longOpt("query").hasArg().argName("query").desc("The query to evaluate.").build(),
 			Option.builder("t").longOpt("target").hasArg().argName("target").desc("Optionally the bound target node for the query.").build(),
@@ -86,8 +86,8 @@ public final class EvaluatorClient extends CommandLineClient{
 		QueryLanguage language = QueryLanguage.fromName(cli.getOptionValue('l')).orElse(null);
 		if(language == null){
 			throw new InputException("No query language specified.");
-		}else if(language == QueryLanguage.GQL){
-			executeGQL(cli);
+		}else if(language == QueryLanguage.GQL || language == QueryLanguage.PGQ){
+			executePropertyQuery(cli, language);
 			return;
 		}else if(!language.isReachabilityQueryLanguage()){
 			throw new InputException("Evaluation is not available for " + language + ".");
@@ -98,40 +98,45 @@ public final class EvaluatorClient extends CommandLineClient{
 		executeQueries(graph, queries, resolveOutputPath(cli));
 	}
 
-	private void executeGQL(CommandLine cli) throws InputException{
+	private void executePropertyQuery(CommandLine cli, QueryLanguage language) throws InputException{
 		if(cli.hasOption('s') || cli.hasOption('t')){
 			throw new InputException("Source and target options are only supported for CPQ and RPQ queries.");
 		}
 		if(cli.hasOption('q') == cli.hasOption('w')){
-			throw new InputException("Provide a GQL query (-q) or a workload file (-w).");
+			throw new InputException("Provide a query (-q) or a workload file (-w).");
 		}
 		PropertyGraph graph = PropertyGraph.fromIntGraph(readDatabaseGraph(cli));
 		Path output = resolveOutputPath(cli);
-		List<? extends GQL> queries;
+		List<QueryLanguageSyntax> queries;
 		try{
-			queries = cli.hasOption('q') ? List.of(ParserGQL.parse(cli.getOptionValue('q'))) :
-				Files.readAllLines(Path.of(cli.getOptionValue('w'))).stream().filter(line->!line.isBlank()).map(ParserGQL::parse).toList();
+			queries = cli.hasOption('q') ? List.of(language.parse(cli.getOptionValue('q'))) :
+				Files.readAllLines(Path.of(cli.getOptionValue('w'))).stream().filter(line->!line.isBlank()).map(language::parse).toList();
+			for(QueryLanguageSyntax query : queries){
+				if(query instanceof PGQ pgq){
+					pgq.requireLoadedGraph();
+				}
+			}
 		}catch(IllegalArgumentException e){
-			throw new InputException("Failed to parse GQL query: " + e.getMessage());
+			throw new InputException("Invalid " + language + " query: " + e.getMessage());
 		}catch(IOException e){
-			throw new InputException("Failed to read the provided GQL workload file: " + e.getMessage());
+			throw new InputException("Failed to read the provided workload file: " + e.getMessage());
 		}
 		if(output == null){
-			writeGQLResults(graph, queries, new PrintWriter(System.out, true));
+			writePropertyResults(graph, queries, new PrintWriter(System.out, true));
 		}else{
 			try(PrintWriter writer = new PrintWriter(Files.newBufferedWriter(output))){
-				writeGQLResults(graph, queries, writer);
+				writePropertyResults(graph, queries, writer);
 				if(writer.checkError()){
-					throw new InputException("Failed to write GQL results to " + output + ".");
+					throw new InputException("Failed to write query results to " + output + ".");
 				}
 			}catch(IOException e){
-				throw new InputException("Failed to write GQL results: " + e.getMessage());
+				throw new InputException("Failed to write query results: " + e.getMessage());
 			}
 		}
 	}
 
-	private void writeGQLResults(PropertyGraph graph, List<? extends GQL> queries, PrintWriter writer){
-		for(GQL query : queries){
+	private void writePropertyResults(PropertyGraph graph, List<QueryLanguageSyntax> queries, PrintWriter writer){
+		for(QueryLanguageSyntax query : queries){
 			long start = System.nanoTime();
 			PropertyGraphQueryResult result = PropertyGraphEvaluator.evaluate(graph, query);
 			printQueryResult(query, result, System.nanoTime() - start, writer);
@@ -280,9 +285,9 @@ public final class EvaluatorClient extends CommandLineClient{
 	}
 
 	/**
-	 * Formats the columns and rows returned by a GQL query.
+	 * Formats the columns and rows returned by a property graph query.
 	 */
-	public static void printQueryResult(GQL query, PropertyGraphQueryResult result, long timeNs, PrintWriter writer){
+	public static void printQueryResult(QueryLanguageSyntax query, PropertyGraphQueryResult result, long timeNs, PrintWriter writer){
 		writer.println("Evaluated query: " + query.toFormalSyntax());
 		writer.println("Evaluation time: " + TimeUnit.NANOSECONDS.toMillis(timeNs) + " ms");
 		writer.println("Result rows: " + result.getRows().size());

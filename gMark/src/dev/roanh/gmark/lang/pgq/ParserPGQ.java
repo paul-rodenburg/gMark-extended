@@ -21,23 +21,109 @@
 package dev.roanh.gmark.lang.pgq;
 
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import dev.roanh.gmark.lang.gql.ParserGQL;
 import dev.roanh.gmark.type.schema.Predicate;
 
 /**
- * Parser skeleton for SQL/PGQ queries.
+ * Parses the local, fixed-length SQL/PGQ SELECT ... GRAPH_TABLE subset.
  */
 public final class ParserPGQ{
+
+	private static final Pattern HEADER = Pattern.compile(
+		"\\A\\s*SELECT\\s+(DISTINCT\\s+)?\\*\\s+FROM\\s+GRAPH_TABLE\\s*\\(\\s*" +
+		"([\\p{L}_][\\p{L}\\p{N}_]*|\"(?:[^\"]|\"\")+\")\\s+MATCH\\b",
+		Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+	private static final Pattern COLUMNS = Pattern.compile("COLUMNS\\s*\\(", Pattern.CASE_INSENSITIVE);
+	private static final Pattern TRAILER = Pattern.compile("\\)\\s*\\)\\s*;?\\s*\\z");
 
 	private ParserPGQ(){
 	}
 
-	public static PGQ parse(String query){
-		return parse(query, List.of());
+	public static QueryPGQ parse(String query){
+		if(query == null){
+			throw new IllegalArgumentException("No SQL/PGQ query provided.");
+		}
+		Matcher header = HEADER.matcher(query);
+		if(!header.find()){
+			throw new IllegalArgumentException("Expected SELECT [DISTINCT] * FROM GRAPH_TABLE (graph MATCH ... COLUMNS (...)).");
+		}
+
+		Matcher columns = COLUMNS.matcher(query);
+		int columnsStart = findColumns(query, header.end(), columns);
+		if(columnsStart < 0){
+			throw new IllegalArgumentException("Expected COLUMNS after the MATCH pattern.");
+		}
+
+		int projectionStart = columns.end();
+		int projectionEnd = findProjectionEnd(query, projectionStart);
+		if(projectionEnd < 0 || !TRAILER.matcher(query).region(projectionEnd, query.length()).matches()){
+			throw new IllegalArgumentException("Expected closing parentheses for COLUMNS and GRAPH_TABLE.");
+		}
+
+		String graph = header.group(2);
+		if(graph.startsWith("\"")){
+			graph = graph.substring(1, graph.length() - 1).replace("\"\"", "\"");
+		}
+		boolean distinct = header.group(1) != null;
+		String match = query.substring(header.end(), columnsStart);
+		String projection = query.substring(projectionStart, projectionEnd);
+		var parsed = ParserGQL.parse("MATCH " + match + (distinct ? " RETURN DISTINCT " : " RETURN ") + projection);
+		if(parsed.distinct() != distinct){
+			throw new IllegalArgumentException("Place DISTINCT after SELECT.");
+		}
+		return new QueryPGQ(graph, parsed, query.strip());
 	}
 
-	public static PGQ parse(String query, List<Predicate> labels){
-		// TODO Parse the SQL/PGQ wrapper and MATCH pattern into a QueryPGQ.
-		throw new UnsupportedOperationException("SQL/PGQ parsing is not implemented yet.");
+	/**
+	 * Keeps label names in the pattern for resolution by the property graph.
+	 */
+	public static QueryPGQ parse(String query, List<Predicate> labels){
+		return parse(query);
+	}
+
+	private static int findColumns(String text, int start, Matcher columns){
+		int depth = 0;
+		boolean quoted = false;
+		for(int i = start; i < text.length(); i++){
+			char ch = text.charAt(i);
+			if(ch == '"'){
+				quoted = !quoted;
+			}else if(!quoted){
+				switch(ch){
+					case '(', '[' -> depth++;
+					case ')', ']' -> depth--;
+					case 'C', 'c' -> {
+						if(depth == 0 && (i == start || !Character.isUnicodeIdentifierPart(text.codePointBefore(i))) &&
+							columns.region(i, text.length()).lookingAt()){
+							return i;
+						}
+					}
+					default -> {
+					}
+				}
+			}
+		}
+		return -1;
+	}
+
+	private static int findProjectionEnd(String text, int start){
+		boolean quoted = false;
+		for(int i = start; i < text.length(); i++){
+			char ch = text.charAt(i);
+			if(ch == '"'){
+				quoted = !quoted;
+			}else if(!quoted){
+				if(ch == ')'){
+					return i;
+				}
+				if(ch == ';'){
+					return -1;
+				}
+			}
+		}
+		return -1;
 	}
 }

@@ -65,7 +65,7 @@ public enum QueryLanguage{
 	 */
 	CQ(ParserCQ::parse, ParserCQ::parse),
 	/**
-	 * SQL Property Graph Queries. Parsing is pending.
+	 * Read-only SQL Property Graph Queries for fixed-length MATCH paths.
 	 * @see PGQ
 	 */
 	PGQ(ParserPGQ::parse, ParserPGQ::parse),

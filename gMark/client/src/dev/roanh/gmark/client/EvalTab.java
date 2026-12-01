@@ -57,7 +57,7 @@ import dev.roanh.gmark.eval.ResultGraph;
 import dev.roanh.gmark.lang.QueryLanguage;
 import dev.roanh.gmark.lang.QueryLanguageSyntax;
 import dev.roanh.gmark.lang.ReachabilityQueryLanguageSyntax;
-import dev.roanh.gmark.lang.gql.GQL;
+import dev.roanh.gmark.lang.pgq.PGQ;
 import dev.roanh.gmark.util.Util;
 import dev.roanh.gmark.util.graph.generic.IntGraph;
 import dev.roanh.util.Dialog;
@@ -171,11 +171,6 @@ public class EvalTab extends JPanel{
 		
 		run.addActionListener(_->{
 			QueryLanguage language = lang.getItemAt(lang.getSelectedIndex());
-			if(language == QueryLanguage.PGQ){
-				queryOutput.setText(language + " query evaluation is not implemented yet.");
-				return;
-			}
-
 			try{
 				LoadedGraph graph = loadedGraph;
 				if(graph == null){
@@ -188,8 +183,8 @@ public class EvalTab extends JPanel{
 					return;
 				}
 
-				if(language == QueryLanguage.GQL){
-					GQL parsed = (GQL)language.parse(query.getText());
+				if(!language.isReachabilityQueryLanguage()){
+					QueryLanguageSyntax parsed = language.parse(query.getText());
 					runQuery(()->{
 						long start = System.nanoTime();
 						var result = PropertyGraphEvaluator.evaluate(graph.properties(), parsed);
@@ -238,7 +233,7 @@ public class EvalTab extends JPanel{
 	 */
 	private void updateQueryEditorButtons(JPanel buttons, JTextField query, QueryLanguage language){
 		List<String> shortcuts = switch(language){
-			case PGQ -> List.of(QueryLanguageSyntax.GRAPH_TABLE, " " + QueryLanguageSyntax.MATCH,
+			case PGQ -> List.of("SELECT * FROM " + QueryLanguageSyntax.GRAPH_TABLE + PGQ.LOADED_GRAPH, " " + QueryLanguageSyntax.MATCH,
 				QueryLanguageSyntax.COLUMNS, "(", ")", QueryLanguageSyntax.FULL_EDGE_LEFT,
 				QueryLanguageSyntax.FULL_EDGE_RIGHT, ":", ",");
 			case GQL -> List.of(QueryLanguageSyntax.MATCH, QueryLanguageSyntax.RETURN, "(", ")",
@@ -255,7 +250,11 @@ public class EvalTab extends JPanel{
 
 		buttons.removeAll();
 		for(String shortcut : shortcuts){
-			JButton button = new JButton(shortcut.strip());
+			String label = shortcut.startsWith("SELECT ") ? "GRAPH_TABLE" : shortcut.strip();
+			JButton button = new JButton(label);
+			if(!label.equals(shortcut.strip())){
+				button.setToolTipText(shortcut.strip());
+			}
 			button.addActionListener(_->{
 				try{
 					int caret = query.getCaretPosition();

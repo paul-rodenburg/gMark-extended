@@ -22,11 +22,23 @@ package dev.roanh.gmark.lang.pgq;
 
 import dev.roanh.gmark.lang.QueryLanguage;
 import dev.roanh.gmark.lang.QueryLanguageSyntax;
+import dev.roanh.gmark.lang.gql.QueryGQL;
 
 /**
  * Base interface for SQL/PGQ queries.
  */
 public interface PGQ extends QueryLanguageSyntax{
+	String LOADED_GRAPH = "gmark";
+
+	String graphName();
+
+	QueryGQL match();
+
+	default void requireLoadedGraph(){
+		if(!LOADED_GRAPH.equalsIgnoreCase(graphName())){
+			throw new IllegalArgumentException("The loaded graph is named " + LOADED_GRAPH + ".");
+		}
+	}
 
 	@Override
 	public default QueryLanguage getQueryLanguage(){

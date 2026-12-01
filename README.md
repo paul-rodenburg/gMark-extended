@@ -33,12 +33,12 @@ usage: gmark evaluate [-f] [-g <data>] [-h] [-l <query language>] [-o <file>] [-
  -f,--force                       Overwrite the output file if present.
  -g,--graph <data>                The database graph file.
  -h,--help                        Prints this help text.
- -l,--language <query language>   The query language for the queries to execute (cpq, rpq or gql).
+ -l,--language <query language>   The query language for the queries to execute (cpq, rpq, gql or pgq).
  -o,--output <file>               The file to write the query output to.
  -q,--query <query>               The query to evaluate.
  -s,--source <source>             Optionally the bound source node for the query.
  -t,--target <target>             Optionally the bound target node for the query.
- -w,--workload <file>             The query workload to run, one GQL statement or
+ -w,--workload <file>             The query workload to run, one GQL or SQL/PGQ statement or
                                   'source, query, target' record per line.
 ```
 
@@ -70,6 +70,17 @@ gmark evaluate -l gql -g gMark/client/resources/example.edge \
 The desktop displays the returned columns and rows. The CLI prints them to the console by default, and `-o` writes them to a file. Use `-w` for a workload with one complete GQL statement per line.
 
 This read-only subset supports a single fixed-length `MATCH` path or node, edge direction and labels, repeated variable bindings, and `RETURN` of elements or their properties with optional `DISTINCT` and `AS`. Matching uses the loaded graph. In `.edge` files, nodes have an `id` property and no labels. Edge label number `0` can be matched as `L0` or `0`. Edges expose `id`, `source`, `target`, and `label`, with identical source-target-label triples treated as one edge. Quantified paths, `WHERE`, graph updates, and generated-workload export are outside this subset.
+
+##### SQL Property Graph Queries (SQL/PGQ)
+
+Select **PGQ** in the desktop Query Evaluation tab after loading an `.edge` file, or run:
+
+```sh
+gmark evaluate -l pgq -g gMark/client/resources/example.edge \
+  -q 'SELECT DISTINCT * FROM GRAPH_TABLE (gmark MATCH (a)-[:L0]->(b) COLUMNS (a.id AS source, b.id AS target))'
+```
+
+The loaded graph is named `gmark`. The local subset supports `SELECT [DISTINCT] * FROM GRAPH_TABLE`, a single fixed-length `MATCH` path or node, and `COLUMNS` projections. It uses the same labels and properties as GQL. The desktop and CLI display tabular results. Use `-o` to save them, or `-w` for a file with one SQL/PGQ statement per line. Quantified and shortest paths, general SQL clauses, and generated workload export are outside this subset.
 
 #### Workload Generation
 When using gMark on the command line for workload generation the following arguments are supported:

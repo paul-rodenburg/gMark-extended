@@ -18,40 +18,51 @@
  */
 package dev.roanh.gmark.lang.pgq;
 
+import java.util.Objects;
+
 import dev.roanh.gmark.ast.OperationType;
 import dev.roanh.gmark.ast.QueryTree;
 import dev.roanh.gmark.lang.generic.GraphPattern;
+import dev.roanh.gmark.lang.gql.QueryGQL;
 import dev.roanh.gmark.util.IndentWriter;
 
 /**
- * Starter representation of a parsed SQL/PGQ query.
+ * The graph name, local MATCH and COLUMNS plan, and original SQL/PGQ statement.
  */
-public record QueryPGQ(GraphPattern pattern) implements PGQ{
+public record QueryPGQ(String graphName, QueryGQL match, String statement) implements PGQ{
 
-	// TODO Model the graph reference and the GRAPH_TABLE and COLUMNS clauses.
+	public QueryPGQ{
+		Objects.requireNonNull(graphName, "graphName");
+		Objects.requireNonNull(match, "match");
+		Objects.requireNonNull(statement, "statement");
+	}
+
+	public GraphPattern pattern(){
+		return match.pattern();
+	}
 
 	@Override
 	public OperationType getOperationType(){
-		throw new UnsupportedOperationException("SQL/PGQ query operations are not implemented yet.");
+		throw new UnsupportedOperationException("SQL/PGQ is evaluated directly as a property graph pattern.");
 	}
 
 	@Override
 	public QueryTree toAbstractSyntaxTree(){
-		throw new UnsupportedOperationException("SQL/PGQ AST conversion is not implemented yet.");
+		throw new UnsupportedOperationException("SQL/PGQ is evaluated directly as a property graph pattern.");
 	}
 
 	@Override
 	public String toFormalSyntax(){
-		throw new UnsupportedOperationException("SQL/PGQ formal output is not implemented yet.");
+		return statement;
 	}
 
 	@Override
 	public void writeSQL(IndentWriter writer){
-		throw new UnsupportedOperationException("SQL/PGQ SQL output is not implemented yet.");
+		writer.print(statement);
 	}
 
 	@Override
 	public void writeXML(IndentWriter writer){
-		throw new UnsupportedOperationException("SQL/PGQ XML output is not implemented yet.");
+		throw new UnsupportedOperationException("SQL/PGQ XML export is not implemented.");
 	}
 }

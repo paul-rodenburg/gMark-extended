@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
+import dev.roanh.gmark.lang.QueryLanguageSyntax;
 import dev.roanh.gmark.lang.gql.GQL;
 import dev.roanh.gmark.lang.gql.GQL.Projection;
 import dev.roanh.gmark.lang.pgq.PGQ;
@@ -38,12 +39,20 @@ public final class PropertyGraphEvaluator{
 	}
 
 	public static PropertyGraphQueryResult evaluate(PropertyGraph graph, PGQ query){
-		// TODO Evaluate the graph pattern and apply the SQL/PGQ projection.
-		throw new UnsupportedOperationException("SQL/PGQ evaluation is not implemented yet.");
+		query.requireLoadedGraph();
+		return evaluate(graph, query.match());
 	}
 
 	public static PropertyGraphQueryResult evaluate(PropertyGraph graph, GQL query){
 		return new Match(graph, query).evaluate();
+	}
+
+	public static PropertyGraphQueryResult evaluate(PropertyGraph graph, QueryLanguageSyntax query){
+		return switch(query){
+			case GQL gql -> evaluate(graph, gql);
+			case PGQ pgq -> evaluate(graph, pgq);
+			default -> throw new IllegalArgumentException("Expected a GQL or SQL/PGQ query.");
+		};
 	}
 
 	private static final class Match{
