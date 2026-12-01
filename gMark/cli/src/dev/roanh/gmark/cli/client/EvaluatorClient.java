@@ -23,6 +23,7 @@ import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -39,6 +40,7 @@ import dev.roanh.gmark.eval.DatabaseGraph;
 import dev.roanh.gmark.eval.PathQuery;
 import dev.roanh.gmark.eval.PropertyGraph;
 import dev.roanh.gmark.eval.PropertyGraphEvaluator;
+import dev.roanh.gmark.eval.PropertyGraphFiles;
 import dev.roanh.gmark.eval.PropertyGraphQueryResult;
 import dev.roanh.gmark.eval.ReachabilityQueryEvaluator;
 import dev.roanh.gmark.eval.ResultGraph;
@@ -71,8 +73,8 @@ public final class EvaluatorClient extends CommandLineClient{
 		super(
 			"evaluate",
 			Option.builder("l").longOpt("language").hasArg().argName("query language").desc("The query language for the queries to execute (cpq, rpq, gql or pgq).").build(),
-			Option.builder("g").longOpt("graph").hasArg().argName("data").desc("The database graph file.").build(),
-			Option.builder("w").longOpt("workload").hasArg().argName("file").desc("The query workload to run, one GQL or SQL/PGQ statement or 'source, query, target' record per line.").build(),
+			Option.builder("g").longOpt("graph").hasArg().argName("data").desc("A database .edge file, or a CSV graph directory for GQL and SQL/PGQ.").build(),
+			Option.builder("w").longOpt("workload").hasArg().argName("path").desc("A workload file with one query per line, or an exported GQL or SQL/PGQ folder.").build(),
 			Option.builder("s").longOpt("source").hasArg().argName("source").desc("Optionally the bound source node for the query.").build(),
 			Option.builder("q").longOpt("query").hasArg().argName("query").desc("The query to evaluate.").build(),
 			Option.builder("t").longOpt("target").hasArg().argName("target").desc("Optionally the bound target node for the query.").build(),
@@ -103,14 +105,14 @@ public final class EvaluatorClient extends CommandLineClient{
 			throw new InputException("Source and target options are only supported for CPQ and RPQ queries.");
 		}
 		if(cli.hasOption('q') == cli.hasOption('w')){
-			throw new InputException("Provide a query (-q) or a workload file (-w).");
+			throw new InputException("Provide a query (-q) or a workload path (-w).");
 		}
-		PropertyGraph graph = PropertyGraph.fromIntGraph(readDatabaseGraph(cli));
+		PropertyGraph graph = readPropertyGraph(cli);
 		Path output = resolveOutputPath(cli);
 		List<QueryLanguageSyntax> queries;
 		try{
 			queries = cli.hasOption('q') ? List.of(language.parse(cli.getOptionValue('q'))) :
-				Files.readAllLines(Path.of(cli.getOptionValue('w'))).stream().filter(line->!line.isBlank()).map(language::parse).toList();
+				readPropertyWorkload(Path.of(cli.getOptionValue('w')), language);
 			for(QueryLanguageSyntax query : queries){
 				if(query instanceof PGQ pgq){
 					pgq.requireLoadedGraph();
@@ -119,7 +121,7 @@ public final class EvaluatorClient extends CommandLineClient{
 		}catch(IllegalArgumentException e){
 			throw new InputException("Invalid " + language + " query: " + e.getMessage());
 		}catch(IOException e){
-			throw new InputException("Failed to read the provided workload file: " + e.getMessage());
+			throw new InputException("Failed to read the provided workload: " + e.getMessage());
 		}
 		if(output == null){
 			writePropertyResults(graph, queries, new PrintWriter(System.out, true));
@@ -132,6 +134,30 @@ public final class EvaluatorClient extends CommandLineClient{
 			}catch(IOException e){
 				throw new InputException("Failed to write query results: " + e.getMessage());
 			}
+		}
+	}
+
+	private List<QueryLanguageSyntax> readPropertyWorkload(Path path, QueryLanguage language) throws IOException{
+		if(!Files.isDirectory(path)){
+			return Files.readAllLines(path).stream().filter(line->!line.isBlank()).map(language::parse).toList();
+		}
+		String extension = language == QueryLanguage.GQL ? ".gql" : ".sql";
+		try(var entries = Files.list(path)){
+			var files = entries.filter(Files::isRegularFile)
+				.filter(file->file.getFileName().toString().endsWith(extension)).sorted().toList();
+			if(files.isEmpty()){
+				throw new IOException("No " + extension + " queries in " + path + ".");
+			}
+			List<QueryLanguageSyntax> queries = new ArrayList<>();
+			for(Path file : files){
+				String statement = Files.readString(file);
+				try{
+					queries.add(language.parse(statement));
+				}catch(IllegalArgumentException e){
+					throw new IllegalArgumentException(file + ": " + e.getMessage(), e);
+				}
+			}
+			return queries;
 		}
 	}
 
@@ -178,6 +204,21 @@ public final class EvaluatorClient extends CommandLineClient{
 		}
 	}
 	
+	private PropertyGraph readPropertyGraph(CommandLine cli) throws InputException{
+		if(!cli.hasOption('g')){
+			throw new InputException("No database graph provided.");
+		}
+		Path path = Path.of(cli.getOptionValue('g'));
+		if(!PropertyGraphFiles.isCsvGraph(path)){
+			return PropertyGraph.fromIntGraph(readDatabaseGraph(cli));
+		}
+		try{
+			return PropertyGraphFiles.read(path);
+		}catch(IOException e){
+			throw new InputException("Failed to read the property graph: " + e.getMessage());
+		}
+	}
+
 	/**
 	 * Reads a database graph provided on the command line.
 	 * @param cli The command line arguments.

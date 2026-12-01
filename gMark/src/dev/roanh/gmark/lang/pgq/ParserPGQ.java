@@ -28,7 +28,7 @@ import dev.roanh.gmark.lang.gql.ParserGQL;
 import dev.roanh.gmark.type.schema.Predicate;
 
 /**
- * Parses the local, fixed-length SQL/PGQ SELECT ... GRAPH_TABLE subset.
+ * Parses the local SQL/PGQ SELECT ... GRAPH_TABLE subset.
  */
 public final class ParserPGQ{
 
@@ -86,12 +86,14 @@ public final class ParserPGQ{
 
 	private static int findColumns(String text, int start, Matcher columns){
 		int depth = 0;
-		boolean quoted = false;
+		char quote = 0;
 		for(int i = start; i < text.length(); i++){
 			char ch = text.charAt(i);
-			if(ch == '"'){
-				quoted = !quoted;
-			}else if(!quoted){
+			if(quote != 0){
+				if(ch == quote) quote = 0;
+			}else if(ch == '"' || ch == '\''){
+				quote = ch;
+			}else{
 				switch(ch){
 					case '(', '[' -> depth++;
 					case ')', ']' -> depth--;
@@ -110,16 +112,18 @@ public final class ParserPGQ{
 	}
 
 	private static int findProjectionEnd(String text, int start){
+		int depth = 0;
 		boolean quoted = false;
 		for(int i = start; i < text.length(); i++){
 			char ch = text.charAt(i);
 			if(ch == '"'){
 				quoted = !quoted;
 			}else if(!quoted){
-				if(ch == ')'){
+				if(ch == '('){
+					depth++;
+				}else if(ch == ')' && depth-- == 0){
 					return i;
-				}
-				if(ch == ';'){
+				}else if(ch == ';'){
 					return -1;
 				}
 			}

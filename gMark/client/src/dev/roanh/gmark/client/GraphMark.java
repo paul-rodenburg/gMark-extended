@@ -66,6 +66,7 @@ public class GraphMark{
 		tabs.addTab("Query Evaluation", new EvalTab());
 		tabs.addTab("Query Generation", new QueryTab());
 		tabs.addTab("Example Graphs", new ExampleTab());
+		tabs.addTab("Benchmark", new BenchmarkTab());
 		content.add(tabs, BorderLayout.CENTER);
 		
 		JPanel footer = new JPanel(new BorderLayout());

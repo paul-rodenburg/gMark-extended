@@ -255,6 +255,14 @@ public class Query implements OutputSQL, OutputFormal, OutputXML{
 	}
 	
 	/**
+	 * Gets the projected variables in result column order.
+	 * @return The projected variables.
+	 */
+	public List<Variable> getVariables(){
+		return List.copyOf(variables);
+	}
+
+	/**
 	 * Converts a conjunct variable to SQL.
 	 * @param v The variable to convert.
 	 * @param conj The conjunct this variable is a part of.

@@ -63,7 +63,7 @@ public final class WorkloadClient extends CommandLineClient{
 		super(
 			"workload",
 			Option.builder("c").longOpt("config").hasArg().argName("file").desc("The workload and graph configuration file.").build(),
-			Option.builder("s").longOpt("syntax").hasArgs().argName("syntax").desc("The concrete syntax(es) to output (sql and/or formal).").build(),
+			Option.builder("s").longOpt("syntax").hasArgs().argName("syntax").desc("The concrete syntax(es) to output (sql, formal, xml, gql, or sql-pgq).").build(),
 			Option.builder("o").longOpt("output").hasArg().argName("folder").desc("The folder to write the generated output to.").build(),
 			Option.builder("f").longOpt("force").desc("Overwrite existing files if present.").build()
 		);

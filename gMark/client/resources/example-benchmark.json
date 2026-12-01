@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "name": "Example Graph Navigation",
+  "description": "Evaluate bounded reachability and shortest paths on the gMark example graph.",
+  "dataset": {
+    "format": "edge",
+    "path": "example.edge"
+  },
+  "runs": {
+    "warmups": 1,
+    "iterations": 5
+  },
+  "queries": [
+    {
+      "id": "bounded-l0-reachability",
+      "family": "bounded-reachability",
+      "variants": {
+        "gql": "MATCH (a)-[:L0]->{1,3}(b) WHERE a.id = 1 RETURN DISTINCT b.id AS target",
+        "pgq": "SELECT DISTINCT * FROM GRAPH_TABLE (gmark MATCH (a)-[:L0]->{1,3}(b) WHERE a.id = 1 COLUMNS (b.id AS target))"
+      }
+    },
+    {
+      "id": "shortest-l0-path",
+      "family": "shortest-path",
+      "variants": {
+        "gql": "MATCH p = ANY SHORTEST (a)-[:L0]->+(b) WHERE a.id = 1 AND b.id = 6 RETURN PATH_LENGTH(p) AS hops",
+        "pgq": "SELECT * FROM GRAPH_TABLE (gmark MATCH p = ANY SHORTEST (a)-[:L0]->+(b) WHERE a.id = 1 AND b.id = 6 COLUMNS (PATH_LENGTH(p) AS hops))"
+      }
+    }
+  ]
+}

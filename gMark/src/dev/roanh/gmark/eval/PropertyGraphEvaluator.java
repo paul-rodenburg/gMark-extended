@@ -18,16 +18,30 @@
  */
 package dev.roanh.gmark.eval;
 
+import java.math.BigDecimal;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import dev.roanh.gmark.lang.QueryLanguageSyntax;
+import dev.roanh.gmark.lang.generic.GraphPattern;
 import dev.roanh.gmark.lang.gql.GQL;
 import dev.roanh.gmark.lang.gql.GQL.Projection;
+import dev.roanh.gmark.lang.gql.MatchPlan;
+import dev.roanh.gmark.lang.gql.MatchPlan.Condition;
+import dev.roanh.gmark.lang.gql.MatchPlan.Fixed;
+import dev.roanh.gmark.lang.gql.MatchPlan.Repeat;
+import dev.roanh.gmark.lang.gql.MatchPlan.Value;
 import dev.roanh.gmark.lang.pgq.PGQ;
 
 /**
@@ -59,7 +73,8 @@ public final class PropertyGraphEvaluator{
 		private final PropertyGraph graph;
 		private final GQL query;
 		private final Map<String, PropertyGraph.Element> bindings = new HashMap<>();
-		private final List<List<Object>> rows = new ArrayList<>();
+		private final Map<String, Integer> lengths = new HashMap<>();
+		private final Map<Repeat, Map<Integer, Set<Integer>>> motifNeighbors = new HashMap<>();
 
 		private Match(PropertyGraph graph, GQL query){
 			this.graph = graph;
@@ -67,13 +82,10 @@ public final class PropertyGraphEvaluator{
 		}
 
 		private PropertyGraphQueryResult evaluate(){
-			var start = query.pattern().start();
-			try(var nodes = graph.nodes()){
-				nodes.sequential().filter(node->start.label().map(node.labels()::contains).orElse(true))
-					.forEach(node->withBinding(start.variable(), node, ()->matchSteps(node.id(), 0)));
-			}
+			Collection<List<Object>> rows = query.distinct() ? new LinkedHashSet<>() : new ArrayList<>();
+			matchPlan(query.plan(), 0, ()->rows.add(query.projections().stream().map(this::project).toList()));
 			List<String> columns = query.projections().stream().map(Projection::columnName).toList();
-			List<List<Object>> result = query.distinct() ? rows.stream().distinct().toList() : List.copyOf(rows);
+			List<List<Object>> result = List.copyOf(rows);
 			return new PropertyGraphQueryResult(){
 				@Override
 				public List<String> getColumns(){
@@ -87,29 +99,201 @@ public final class PropertyGraphEvaluator{
 			};
 		}
 
-		private void matchSteps(int current, int index){
-			if(index == query.pattern().steps().size()){
-				rows.add(query.projections().stream().map(this::project).toList());
+		private void matchPlan(MatchPlan plan, int index, Runnable match){
+			if(!filtersPass(plan)){
+				return;
+			}
+			if(index == plan.terms().size()){
+				match.run();
 				return;
 			}
 
-			var step = query.pattern().steps().get(index);
-			try(var edges = switch(step.edge().direction()){
-				case OUTGOING -> graph.outgoing(current);
-				case INCOMING -> graph.incoming(current);
-				case UNDIRECTED -> Stream.concat(graph.outgoing(current), graph.incoming(current)).distinct();
-			}){
-				edges.sequential().filter(edge->step.edge().label().map(edge.labels()::contains).orElse(true)).forEach(edge->{
-					var next = graph.node(edge.source() == current ? edge.target() : edge.source());
-					if(step.next().label().map(next.labels()::contains).orElse(true)){
-						withBinding(step.edge().variable(), edge, ()->
-							withBinding(step.next().variable(), next, ()->matchSteps(next.id(), index + 1)));
+			Runnable next = ()->matchPlan(plan, index + 1, match);
+			switch(plan.terms().get(index)){
+				case Fixed fixed -> {
+					var pattern = fixed.pattern();
+					matchStarts(pattern.start(), node->matchSteps(pattern, node.id(), 0, next));
+				}
+				case Repeat repeat -> matchStarts(repeat.start(), node->{
+					if(filtersPass(plan)){
+						matchRepeat(repeat, node.id(), next);
 					}
 				});
 			}
 		}
 
+		private void matchStarts(GraphPattern.Node pattern, Consumer<PropertyGraph.Node> match){
+			var bound = pattern.variable().map(bindings::get).orElse(null);
+			if(bound != null){
+				if(bound instanceof PropertyGraph.Node node && hasLabel(pattern.label(), node)){
+					match.accept(node);
+				}
+				return;
+			}
+			try(var nodes = graph.nodes()){
+				nodes.sequential().filter(node->hasLabel(pattern.label(), node)).forEach(node->
+					withBinding(pattern.variable(), node, ()->match.accept(node)));
+			}
+		}
+
+		private void matchSteps(GraphPattern pattern, int current, int index, Runnable match){
+			if(index == pattern.steps().size()){
+				match.run();
+				return;
+			}
+
+			var step = pattern.steps().get(index);
+			try(var edges = edges(step.edge(), current)){
+				edges.sequential().forEach(edge->{
+					var next = graph.node(otherEndpoint(edge, current));
+					if(hasLabel(step.next().label(), next)){
+						withBinding(step.edge().variable(), edge, ()->
+							withBinding(step.next().variable(), next, ()->matchSteps(pattern, next.id(), index + 1, match)));
+					}
+				});
+			}
+		}
+
+		private void matchRepeat(Repeat repeat, int source, Runnable match){
+			var queue = new ArrayDeque<State>();
+			var visited = new HashSet<State>();
+			var endpoints = new LinkedHashMap<Integer, Integer>();
+			var initial = new State(source, 0);
+			queue.add(initial);
+			visited.add(initial);
+
+			while(!queue.isEmpty()){
+				var state = queue.remove();
+				if(state.depth() >= repeat.min()){
+					endpoints.putIfAbsent(state.node(), state.depth());
+				}
+				if(repeat.max() != null && state.depth() >= repeat.max()){
+					continue;
+				}
+
+				int depth = state.depth() + 1;
+				// For unbounded walks, revisiting a vertex after the lower bound adds no new endpoints.
+				int depthKey = repeat.max() == null ? Math.min(depth, repeat.min()) : depth;
+				for(int neighbor : neighbors(repeat, state.node())){
+					if(visited.add(new State(neighbor, depthKey))){
+						queue.add(new State(neighbor, depth));
+					}
+				}
+			}
+
+			endpoints.forEach((id, depth)->{
+				var node = graph.node(id);
+				if(hasLabel(repeat.end().label(), node)){
+					withBinding(repeat.end().variable(), node, ()->{
+						repeat.shortestPath().ifPresent(name->lengths.put(name, depth));
+						try{
+							match.run();
+						}finally{
+							repeat.shortestPath().ifPresent(lengths::remove);
+						}
+					});
+				}
+			});
+		}
+
+		private Set<Integer> neighbors(Repeat repeat, int node){
+			if(repeat.motif() == null){
+				try(var edges = edges(repeat.edge().steps().getFirst().edge(), node)){
+					var neighbors = new HashSet<Integer>();
+					edges.forEach(edge->neighbors.add(otherEndpoint(edge, node)));
+					return neighbors;
+				}
+			}
+			return motifNeighbors.computeIfAbsent(repeat, key->new HashMap<>())
+				.computeIfAbsent(node, key->matchMotif(repeat, key));
+		}
+
+		private Set<Integer> matchMotif(Repeat repeat, int source){
+			var nested = new Match(graph, query);
+			var body = repeat.body();
+			String start = body.start().variable().orElseThrow();
+			var last = body.steps().isEmpty() ? body.start() : body.steps().getLast().next();
+			String end = last.variable().orElseThrow();
+			var neighbors = new HashSet<Integer>();
+			nested.withBinding(Optional.of(start), graph.node(source), ()->nested.matchPlan(repeat.motif(), 0, ()->
+				neighbors.add(((PropertyGraph.Node)nested.bindings.get(end)).id())));
+			return neighbors;
+		}
+
+		private Stream<PropertyGraph.Edge> edges(GraphPattern.Edge pattern, int current){
+			return (switch(pattern.direction()){
+				case OUTGOING -> graph.outgoing(current);
+				case INCOMING -> graph.incoming(current);
+				case UNDIRECTED -> Stream.concat(graph.outgoing(current), graph.incoming(current)).distinct();
+			}).filter(edge->hasLabel(pattern.label(), edge));
+		}
+
+		private static int otherEndpoint(PropertyGraph.Edge edge, int node){
+			return edge.source() == node ? edge.target() : edge.source();
+		}
+
+		private static boolean hasLabel(Optional<String> label, PropertyGraph.Element element){
+			return label.map(element.labels()::contains).orElse(true);
+		}
+
+		private boolean filtersPass(MatchPlan plan){
+			return plan.filters().stream().allMatch(filter->
+				!available(filter.left()) || !available(filter.right()) || test(filter));
+		}
+
+		private boolean available(Value value){
+			return value == null || value.variable() == null || bindings.containsKey(value.variable());
+		}
+
+		private Object value(Value value){
+			return value.variable() == null ? value.literal() : bindings.get(value.variable()).properties().get(value.property());
+		}
+
+		private boolean test(Condition condition){
+			Object left = value(condition.left());
+			if(condition.operator().equals("IS NULL")){
+				return left == null;
+			}
+			if(condition.operator().equals("IS NOT NULL")){
+				return left != null;
+			}
+			Object right = value(condition.right());
+			if(left == null || right == null){
+				return false;
+			}
+
+			int comparison;
+			if(left instanceof Number a && right instanceof Number b){
+				comparison = new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString()));
+			}else if(left instanceof String a && right instanceof String b){
+				comparison = a.compareTo(b);
+			}else if(left instanceof Boolean a && right instanceof Boolean b){
+				comparison = a.compareTo(b);
+			}else{
+				return false;
+			}
+
+			return switch(condition.operator()){
+				case "=" -> comparison == 0;
+				case "<>", "!=" -> comparison != 0;
+				case "<" -> comparison < 0;
+				case "<=" -> comparison <= 0;
+				case ">" -> comparison > 0;
+				case ">=" -> comparison >= 0;
+				default -> throw new IllegalArgumentException("Unknown comparison " + condition.operator());
+			};
+		}
+
+		private record State(int node, int depth){
+		}
+
 		private Object project(Projection projection){
+			if(projection.constant()){
+				return Boolean.TRUE;
+			}
+			if(projection.length()){
+				return lengths.get(projection.variable());
+			}
 			PropertyGraph.Element element = bindings.get(projection.variable());
 			if(element == null){
 				throw new IllegalArgumentException("Unknown RETURN variable: " + projection.variable());

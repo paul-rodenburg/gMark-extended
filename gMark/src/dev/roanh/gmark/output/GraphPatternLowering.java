@@ -18,19 +18,174 @@
  */
 package dev.roanh.gmark.output;
 
-import dev.roanh.gmark.lang.generic.GraphPattern;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import dev.roanh.gmark.gen.workload.cpq.ConjunctCPQ;
+import dev.roanh.gmark.lang.cpq.QueryGraphCPQ;
+import dev.roanh.gmark.lang.cpq.QueryGraphCPQ.Edge;
+import dev.roanh.gmark.lang.cpq.QueryGraphCPQ.Vertex;
 import dev.roanh.gmark.query.Query;
+import dev.roanh.gmark.query.Variable;
 
 /**
- * Lowers a generated query body to a shared property graph pattern.
+ * Lowers a generated CPQ workload query to shared MATCH and projection text.
  */
 public final class GraphPatternLowering{
 
 	private GraphPatternLowering(){
 	}
 
-	public static GraphPattern lower(Query query){
-		// TODO Translate the conjuncts and preserve variables shared by multiple conjuncts.
-		throw new UnsupportedOperationException("Workload lowering to graph patterns is not implemented yet.");
+	public static Lowered lower(Query query){
+		var conjuncts = query.getBody().getConjuncts().stream().map(conjunct->{
+			if(!(conjunct instanceof ConjunctCPQ cpq)){
+				throw new IllegalArgumentException("Only generated CPQ workloads can be exported to GQL and SQL/PGQ.");
+			}
+			return new Part(cpq, cpq.getCPQ().toQueryGraph());
+		}).toList();
+
+		Map<Variable, Variable> aliases = new HashMap<>();
+		for(var part : conjuncts){
+			if(part.graph().getSourceVertex().equals(part.graph().getTargetVertex())){
+				Variable start = representative(aliases, part.conjunct().getSource());
+				Variable end = representative(aliases, part.conjunct().getTarget());
+				if(!start.equals(end)){
+					aliases.put(end, start);
+				}
+			}
+		}
+
+		List<String> patterns = new ArrayList<>();
+		for(int index = 0; index < conjuncts.size(); index++){
+			var part = conjuncts.get(index);
+			var graph = part.graph();
+			String start = variable(representative(aliases, part.conjunct().getSource()));
+			String end = variable(representative(aliases, part.conjunct().getTarget()));
+			Vertex source = graph.getSourceVertex();
+			Vertex target = graph.getTargetVertex();
+			var vertices = new HashMap<Vertex, String>();
+			for(var vertex : graph.getVertices()){
+				vertices.put(vertex, "i" + index + "_" + vertex.getID());
+			}
+
+			if(part.conjunct().hasStar()){
+				if(source.equals(target)){
+					// The zero-fold repetition already supplies the entire identity relation.
+					patterns.add(node(start));
+				}else if(graph.getEdges().size() == 1){
+					var edge = graph.getEdges().iterator().next();
+					patterns.add(node(start) + connection(edge, source) + "*" + node(end));
+				}else{
+					patterns.add(node(start) + " (" + motif(graph, vertices) + ") * " + node(end));
+				}
+			}else{
+				vertices.put(source, start);
+				vertices.put(target, end);
+				patterns.addAll(fixedPatterns(graph, vertices, List.of()));
+			}
+		}
+
+		String columns = query.getVariables().stream().map(var->
+			variable(representative(aliases, var)) + ".id AS " + variable(var)).collect(Collectors.joining(", "));
+		return new Lowered(String.join(", ", patterns), columns.isEmpty() ? "TRUE AS matched" : columns);
+	}
+
+	private static String motif(QueryGraphCPQ graph, Map<Vertex, String> vertices){
+		// In a repeated motif the first pattern declares its endpoints. A path
+		// through the conjunct establishes them and the remaining edges constrain it.
+		Vertex source = graph.getSourceVertex();
+		Vertex target = graph.getTargetVertex();
+		var queue = new ArrayDeque<Vertex>();
+		var previous = new HashMap<Vertex, Edge>();
+		queue.add(source);
+		previous.put(source, null);
+		var edges = sortedEdges(graph);
+		while(!queue.isEmpty() && !previous.containsKey(target)){
+			var current = queue.remove();
+			for(var edge : edges){
+				Vertex next = edge.getSource().equals(current) ? edge.getTarget() :
+					edge.getTarget().equals(current) ? edge.getSource() : null;
+				if(next != null && !previous.containsKey(next)){
+					previous.put(next, edge);
+					queue.add(next);
+				}
+			}
+		}
+		if(!previous.containsKey(target)){
+			throw new IllegalArgumentException("A repeated CPQ conjunct must connect its endpoints.");
+		}
+		List<Edge> path = new ArrayList<>();
+		for(Vertex current = target; !current.equals(source);){
+			var edge = previous.get(current);
+			path.add(edge);
+			current = otherEndpoint(edge, current);
+		}
+		StringBuilder first = new StringBuilder(node(vertices.get(source)));
+		Vertex current = source;
+		for(var edge : path.reversed()){
+			Vertex next = otherEndpoint(edge, current);
+			first.append(connection(edge, current)).append(node(vertices.get(next)));
+			current = next;
+		}
+		var patterns = fixedPatterns(graph, vertices, path);
+		patterns.addFirst(first.toString());
+		return String.join(", ", patterns);
+	}
+
+	private static List<String> fixedPatterns(QueryGraphCPQ graph, Map<Vertex, String> vertices, List<Edge> skip){
+		List<String> patterns = new ArrayList<>();
+		var unbound = new HashSet<>(graph.getVertices());
+		for(var edge : sortedEdges(graph)){
+			var source = edge.getSource();
+			var target = edge.getTarget();
+			unbound.remove(source);
+			unbound.remove(target);
+			if(!skip.contains(edge)){
+				patterns.add(node(vertices.get(source)) + connection(edge, source) + node(vertices.get(target)));
+			}
+		}
+		unbound.stream().sorted().map(vertices::get).map(GraphPatternLowering::node).forEach(patterns::add);
+		return patterns;
+	}
+
+	private static List<Edge> sortedEdges(QueryGraphCPQ graph){
+		return graph.getEdges().stream().sorted(Comparator.comparing(Edge::getSource)
+			.thenComparing(Edge::getTarget).thenComparingInt(edge->edge.getLabel().getID())).toList();
+	}
+
+	private static Vertex otherEndpoint(Edge edge, Vertex vertex){
+		return edge.getSource().equals(vertex) ? edge.getTarget() : edge.getSource();
+	}
+
+	private static String connection(Edge edge, Vertex vertex){
+		String label = "[:L" + edge.getLabel().getID() + "]";
+		return edge.getSource().equals(vertex) ? "-" + label + "->" : "<-" + label + "-";
+	}
+
+	private static Variable representative(Map<Variable, Variable> aliases, Variable variable){
+		while(aliases.containsKey(variable)){
+			variable = aliases.get(variable);
+		}
+		return variable;
+	}
+
+	private static String variable(Variable variable){
+		return "v" + variable.getID();
+	}
+
+	private static String node(String variable){
+		return "(" + variable + ")";
+	}
+
+	private record Part(ConjunctCPQ conjunct, QueryGraphCPQ graph){
+	}
+
+	public record Lowered(String patterns, String columns){
 	}
 }

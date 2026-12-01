@@ -20,8 +20,11 @@
  */
 package dev.roanh.gmark.lang.gql;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -31,16 +34,25 @@ import dev.roanh.gmark.lang.generic.GraphPattern.Edge;
 import dev.roanh.gmark.lang.generic.GraphPattern.Node;
 import dev.roanh.gmark.lang.generic.GraphPattern.Step;
 import dev.roanh.gmark.lang.gql.GQL.Projection;
+import dev.roanh.gmark.lang.gql.MatchPlan.Condition;
+import dev.roanh.gmark.lang.gql.MatchPlan.Fixed;
+import dev.roanh.gmark.lang.gql.MatchPlan.Repeat;
+import dev.roanh.gmark.lang.gql.MatchPlan.Term;
+import dev.roanh.gmark.lang.gql.MatchPlan.Value;
 import dev.roanh.gmark.type.schema.Predicate;
 
 /**
- * Parser for a single fixed-length MATCH path followed by RETURN.
+ * Parser for the local read-only MATCH and RETURN subset.
  */
 public final class ParserGQL{
 
 	private static final Pattern REGULAR_IDENTIFIER = Pattern.compile("[\\p{L}_][\\p{L}\\p{N}_]*");
 	private static final Pattern QUOTED_IDENTIFIER = Pattern.compile("\"(?:[^\"]|\"\")+\"");
 	private static final Pattern NUMERIC_LABEL = Pattern.compile("[0-9]+");
+
+	private static final Set<String> QUOTED_KEYWORDS = Set.of("DISTINCT", "IS", "TRUE", "FALSE", "NULL");
+	private static final Pattern STRING = Pattern.compile("'(?:[^']|'')*'");
+	private static final Pattern NUMBER = Pattern.compile("[+-]?[0-9]+(?:\\.[0-9]+)?");
 
 	private final String query;
 	private int position;
@@ -65,20 +77,22 @@ public final class ParserGQL{
 
 	private QueryGQL parseQuery(){
 		requireKeyword("MATCH");
-		Node start = parseNode();
-		List<Step> steps = new ArrayList<>();
-		while(peek("-") || peek("<-")){
-			steps.add(new Step(parseEdge(), parseNode()));
-		}
-
+		MatchPlan plan = parseMatch();
 		requireKeyword("RETURN");
 		boolean distinct = takeKeyword("DISTINCT");
 		List<Projection> projections = new ArrayList<>();
 		do{
-			String variable = identifier();
-			Optional<String> property = take(".") ? Optional.of(identifier()) : Optional.empty();
+			boolean constant = takeKeyword("TRUE");
+			String variable = constant ? "" : identifier();
+			boolean length = !constant && variable.equalsIgnoreCase("PATH_LENGTH") && take("(");
+			if(length){
+				variable = identifier();
+				require(")");
+			}
+
+			Optional<String> property = !constant && !length && take(".") ? Optional.of(identifier()) : Optional.empty();
 			Optional<String> alias = takeKeyword("AS") ? Optional.of(identifier()) : Optional.empty();
-			projections.add(new Projection(variable, property, alias));
+			projections.add(new Projection(variable, property, alias, length, constant));
 		}while(take(","));
 
 		take(";");
@@ -86,17 +100,123 @@ public final class ParserGQL{
 		if(position != query.length()){
 			throw expected("end of query");
 		}
-		return new QueryGQL(new GraphPattern(start, steps), projections, distinct);
+		return new QueryGQL(plan, projections, distinct);
 	}
 
-	private Node parseNode(){
+	private MatchPlan parseMatch(){
+		List<Term> terms = new ArrayList<>();
+		List<Condition> filters = new ArrayList<>();
+		do{
+			terms.add(parseTerm(filters));
+		}while(take(","));
+		if(takeKeyword("WHERE")){
+			parseConditions(filters);
+		}
+		return new MatchPlan(terms, filters);
+	}
+
+	private Term parseTerm(List<Condition> filters){
+		Optional<String> shortest = Optional.empty();
+		if(!peek("(")){
+			shortest = Optional.of(identifier());
+			require("=");
+			requireKeyword("ANY");
+			requireKeyword("SHORTEST");
+		}
+
+		Node start = parseNode(filters);
+		if(take("(")){
+			MatchPlan motif = parseMatch();
+			require(")");
+			Bounds bounds = bounds();
+			if(bounds == null){
+				throw expected("a motif repetition bound");
+			}
+			Node end = parseNode(filters);
+			return new Repeat(start, end, null, motif, bounds.min(), bounds.max(), shortest);
+		}
+
+		List<Step> steps = new ArrayList<>();
+		while(peek("-") || peek("<-")){
+			List<Condition> edgeFilters = new ArrayList<>();
+			Edge edge = parseEdge(edgeFilters);
+			Bounds bounds = bounds();
+			Node next = parseNode(filters);
+			if(bounds != null){
+				if(!steps.isEmpty() || edge.variable().isPresent() || !edgeFilters.isEmpty()){
+					throw expected("a single quantified edge without an edge variable or inline edge filter");
+				}
+				return new Repeat(start, next, new GraphPattern(start, List.of(new Step(edge, next))), null,
+					bounds.min(), bounds.max(), shortest);
+			}
+			filters.addAll(edgeFilters);
+			steps.add(new Step(edge, next));
+		}
+		if(shortest.isPresent()){
+			throw expected("a quantified path after ANY SHORTEST");
+		}
+		return new Fixed(new GraphPattern(start, steps));
+	}
+
+	private Bounds bounds(){
+		if(take("*")) return new Bounds(0, null);
+		if(take("+")) return new Bounds(1, null);
+		if(take("?")) return new Bounds(0, 1);
+		if(!take("{")) return null;
+		int min = Integer.parseInt(token(NUMERIC_LABEL).orElseThrow(()->expected("a nonnegative lower bound")));
+		Integer max = min;
+		if(take(",")){
+			max = token(NUMERIC_LABEL).map(Integer::valueOf).orElse(null);
+		}
+		require("}");
+		return new Bounds(min, max);
+	}
+
+	private record Bounds(int min, Integer max){
+	}
+
+	private void parseConditions(List<Condition> filters){
+		do{
+			Value left = value();
+			if(takeKeyword("IS")){
+				boolean negate = takeKeyword("NOT");
+				requireKeyword("NULL");
+				filters.add(new Condition(left, negate ? "IS NOT NULL" : "IS NULL", null));
+			}else{
+				String operator = List.of("<=", ">=", "<>", "!=", "=", "<", ">").stream()
+					.filter(this::take).findFirst().orElseThrow(()->expected("a comparison operator"));
+				filters.add(new Condition(left, operator, value()));
+			}
+		}while(takeKeyword("AND"));
+	}
+
+	private Value value(){
+		Optional<String> string = token(STRING);
+		if(string.isPresent()){
+			String text = string.orElseThrow();
+			return Value.literal(text.substring(1, text.length() - 1).replace("''", "'"));
+		}
+		Optional<String> number = token(NUMBER);
+		if(number.isPresent()) return Value.literal(new BigDecimal(number.orElseThrow()));
+		if(takeKeyword("TRUE")) return Value.literal(true);
+		if(takeKeyword("FALSE")) return Value.literal(false);
+		if(takeKeyword("NULL")) return Value.literal(null);
+		String variable = identifier();
+		require(".");
+		return Value.property(variable, identifier());
+	}
+
+	private Node parseNode(List<Condition> filters){
 		require("(");
 		Element element = parseElement();
+		if(takeKeyword("WHERE")){
+			parseConditions(filters);
+		}
 		require(")");
 		return new Node(element.variable(), element.label());
 	}
 
-	private Edge parseEdge(){
+	private Edge parseEdge(List<Condition> filters){
 		if(take("->")){
 			return new Edge(Optional.empty(), Optional.empty(), Direction.OUTGOING);
 		}
@@ -110,6 +230,9 @@ public final class ParserGQL{
 		}
 
 		Element element = parseElement();
+		if(takeKeyword("WHERE")){
+			parseConditions(filters);
+		}
 		require("]");
 		if(!incoming && take("->")){
 			return new Edge(element.variable(), element.label(), Direction.OUTGOING);
@@ -152,7 +275,7 @@ public final class ParserGQL{
 	}
 
 	static String formatIdentifier(String name){
-		if(REGULAR_IDENTIFIER.matcher(name).matches() && !name.equalsIgnoreCase("DISTINCT") && !name.equalsIgnoreCase("IS")){
+		if(REGULAR_IDENTIFIER.matcher(name).matches() && !QUOTED_KEYWORDS.contains(name.toUpperCase(Locale.ROOT))){
 			return name;
 		}
 		return "\"" + name.replace("\"", "\"\"") + "\"";

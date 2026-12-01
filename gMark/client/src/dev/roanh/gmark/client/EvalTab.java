@@ -52,6 +52,7 @@ import dev.roanh.gmark.eval.DatabaseGraph;
 import dev.roanh.gmark.eval.PathQuery;
 import dev.roanh.gmark.eval.PropertyGraph;
 import dev.roanh.gmark.eval.PropertyGraphEvaluator;
+import dev.roanh.gmark.eval.PropertyGraphFiles;
 import dev.roanh.gmark.eval.ReachabilityQueryEvaluator;
 import dev.roanh.gmark.eval.ResultGraph;
 import dev.roanh.gmark.lang.QueryLanguage;
@@ -77,7 +78,7 @@ public class EvalTab extends JPanel{
 	/**
 	 * Extension used for database graph files.
 	 */
-	private static final FileExtension EDGE_EXT = FileSelector.registerFileExtension("Database Graph Files", "edge");
+	private static final FileExtension GRAPH_EXT = FileSelector.registerFileExtension("Database Graph (.edge or nodes.csv)", "edge", "csv");
 	/**
 	 * Background worker executor.
 	 */
@@ -194,6 +195,10 @@ public class EvalTab extends JPanel{
 						return buffer.toString();
 					});
 				}else{
+					if(graph.reachability() == null){
+						Dialog.showMessageDialog("Select GQL or SQL/PGQ to query a CSV property graph.");
+						return;
+					}
 					PathQuery parsed = PathQuery.of(
 						(int)source.getValue(),
 						(ReachabilityQueryLanguageSyntax)language.parse(query.getText(), graph.reachability().getLabels()),
@@ -235,9 +240,9 @@ public class EvalTab extends JPanel{
 		List<String> shortcuts = switch(language){
 			case PGQ -> List.of("SELECT * FROM " + QueryLanguageSyntax.GRAPH_TABLE + PGQ.LOADED_GRAPH, " " + QueryLanguageSyntax.MATCH,
 				QueryLanguageSyntax.COLUMNS, "(", ")", QueryLanguageSyntax.FULL_EDGE_LEFT,
-				QueryLanguageSyntax.FULL_EDGE_RIGHT, ":", ",");
+				QueryLanguageSyntax.FULL_EDGE_RIGHT, ":", ",", " WHERE ", " ANY SHORTEST ", "{1,3}");
 			case GQL -> List.of(QueryLanguageSyntax.MATCH, QueryLanguageSyntax.RETURN, "(", ")",
-				QueryLanguageSyntax.FULL_EDGE_LEFT, QueryLanguageSyntax.FULL_EDGE_RIGHT, ":", ",");
+				QueryLanguageSyntax.FULL_EDGE_LEFT, QueryLanguageSyntax.FULL_EDGE_RIGHT, ":", ",", " WHERE ", " ANY SHORTEST ", "{1,3}");
 			default -> List.of(
 				String.valueOf(QueryLanguageSyntax.CHAR_DISJUNCTION),
 				String.valueOf(QueryLanguageSyntax.CHAR_INTERSECTION),
@@ -304,12 +309,23 @@ public class EvalTab extends JPanel{
 	 * @param event The button click event.
 	 */
 	private void loadGraph(ActionEvent event){
-		Path file = Dialog.showFileOpenDialog(EDGE_EXT);
+		Path file = Dialog.showFileOpenDialog(GRAPH_EXT);
 		if(file != null){
 			JButton button = ((JButton)event.getSource());
 			button.setEnabled(false);
 			executor.execute(()->{
 				try{
+					if(PropertyGraphFiles.isCsvGraph(file)){
+						var data = PropertyGraphFiles.read(file);
+						SwingUtilities.invokeLater(()->{
+							loadedGraph = new LoadedGraph(null, data);
+							graphInfo.setText("Vertices: %d, Edges: %d".formatted(data.nodeCount(), data.edgeCount()));
+						});
+						return;
+					}
+					if(file.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".csv")){
+						throw new IOException("Select nodes.csv with edges.csv in the same folder.");
+					}
 					IntGraph data = Util.readGraph(file);
 					if(data == null){
 						throw new IOException("The graph file is empty.");

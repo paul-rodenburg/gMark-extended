@@ -29,20 +29,20 @@ When using gMark on the command line to evaluate queries the following arguments
 
 ```
 usage: gmark evaluate [-f] [-g <data>] [-h] [-l <query language>] [-o <file>] [-q <query>] [-s
-       <source>] [-t <target>] [-w <file>]
+       <source>] [-t <target>] [-w <path>]
  -f,--force                       Overwrite the output file if present.
- -g,--graph <data>                The database graph file.
+ -g,--graph <data>                A database .edge file, or a CSV graph directory for GQL and SQL/PGQ.
  -h,--help                        Prints this help text.
  -l,--language <query language>   The query language for the queries to execute (cpq, rpq, gql or pgq).
  -o,--output <file>               The file to write the query output to.
  -q,--query <query>               The query to evaluate.
  -s,--source <source>             Optionally the bound source node for the query.
  -t,--target <target>             Optionally the bound target node for the query.
- -w,--workload <file>             The query workload to run, one GQL or SQL/PGQ statement or
-                                  'source, query, target' record per line.
+ -w,--workload <path>             A workload file with one query per line, or an exported
+                                  GQL or SQL/PGQ folder.
 ```
 
-The evaluator is intended to be used with either a single query to evaluate (`-s`/`-q`/`-t`) or with a complete workload of queries (`-w`). The database graph is expected to be provided in a simple text based graph format with on the first line the number of vertices, edges and labels, and a single edge definition following the `source target label` format on the remaining lines. Queries are expected to be either CPQs or RPQs and if provided as a workload file, a single query is allowed per line following the `source,query,target` format, if the source/target is not bound `*` can be provided instead. Finally, note that vertices and labels are represented by integers. Various example graphs and query workloads can be found in the [workload](gMark/test/workload) folder.
+The evaluator is intended to be used with either a single query to evaluate (`-s`/`-q`/`-t`) or with a complete workload of queries (`-w`). For CPQ and RPQ, the database graph is expected to be provided in a simple text based graph format with on the first line the number of vertices, edges and labels, and a single edge definition following the `source target label` format on the remaining lines. CPQ and RPQ workload files contain one query per line following the `source,query,target` format, if the source/target is not bound `*` can be provided instead. Finally, note that vertices and labels are represented by integers. Various example graphs and query workloads can be found in the [workload](gMark/test/workload) folder.
 
 For example, a single CPQ query can be evaluated using:
 
@@ -69,7 +69,7 @@ gmark evaluate -l gql -g gMark/client/resources/example.edge \
 
 The desktop displays the returned columns and rows. The CLI prints them to the console by default, and `-o` writes them to a file. Use `-w` for a workload with one complete GQL statement per line.
 
-This read-only subset supports a single fixed-length `MATCH` path or node, edge direction and labels, repeated variable bindings, and `RETURN` of elements or their properties with optional `DISTINCT` and `AS`. Matching uses the loaded graph. In `.edge` files, nodes have an `id` property and no labels. Edge label number `0` can be matched as `L0` or `0`. Edges expose `id`, `source`, `target`, and `label`, with identical source-target-label triples treated as one edge. Quantified paths, `WHERE`, graph updates, and generated-workload export are outside this subset.
+In an `.edge` graph, nodes have a numeric `id` and no labels. Edge label 0 can be matched as `L0` or `0`. Edges expose `id`, `source`, `target`, and `label`. The loader treats identical source-target-label triples as one edge.
 
 ##### SQL Property Graph Queries (SQL/PGQ)
 
@@ -80,7 +80,73 @@ gmark evaluate -l pgq -g gMark/client/resources/example.edge \
   -q 'SELECT DISTINCT * FROM GRAPH_TABLE (gmark MATCH (a)-[:L0]->(b) COLUMNS (a.id AS source, b.id AS target))'
 ```
 
-The loaded graph is named `gmark`. The local subset supports `SELECT [DISTINCT] * FROM GRAPH_TABLE`, a single fixed-length `MATCH` path or node, and `COLUMNS` projections. It uses the same labels and properties as GQL. The desktop and CLI display tabular results. Use `-o` to save them, or `-w` for a file with one SQL/PGQ statement per line. Quantified and shortest paths, general SQL clauses, and generated workload export are outside this subset.
+SQL/PGQ uses `SELECT [DISTINCT] * FROM GRAPH_TABLE (gmark MATCH ... COLUMNS (...))` with the same matching and projection features as GQL. The loaded graph is named `gmark`. Use `-w` for one complete statement per line or `-o` to save the results.
+
+##### Navigation and property filters
+
+Both languages support comma-separated patterns joined on shared variables. A global `WHERE` or an inline node or edge `WHERE` accepts property comparisons, `IS [NOT] NULL`, and conditions joined by `AND`.
+
+```gql
+MATCH (a)-[:L0]->{1,4}(b), (b)-[:L1]->(c)
+WHERE a.id = 0 AND c.id <> a.id
+RETURN DISTINCT b.id, c.id
+```
+
+Quantify a single anonymous edge with `*`, `+`, `?`, `{n}`, `{min,max}`, or `{min,}`. Repetition matches walks, which may revisit nodes and edges. For reachability, use `DISTINCT` to return endpoint results. Use `p = ANY SHORTEST` and `PATH_LENGTH(p)` for the minimum number of steps within the specified bounds for each matching endpoint pair.
+
+```gql
+MATCH p = ANY SHORTEST (a)-[:L0]->+(b)
+WHERE a.id = 0 AND b.id = 5
+RETURN PATH_LENGTH(p) AS hops
+```
+
+gMark also supports repeating a conjunctive motif. The first inner pattern names the motif's entry and exit, and subsequent inner patterns can constrain that step. Inner variables are local to the motif. Bounds and shortest-path lengths count motif repetitions.
+
+```gql
+MATCH (a:Account) ((x)-[e:transfer]->(y),
+      (x)-[:uses]->(device)<-[:uses]-(y) WHERE e.cents >= 100) {1,4} (b:Account)
+WHERE a.id = 'acct-1'
+RETURN DISTINCT b.id
+```
+
+These are read-only local query subsets. The repeated conjunctive motif uses gMark syntax. Path quantifiers apply to one standalone edge or a standalone motif. Graph updates, general SQL clauses, and returning entire shortest paths are outside the current scope.
+
+##### CSV property graphs
+
+In the desktop Query Evaluation tab, select **Load Database Graph** and open `nodes.csv`. In the CLI, pass its directory or the file itself to `-g`. Put `edges.csv` in the same directory.
+
+- `nodes.csv` requires `id`.
+- `edges.csv` requires `id`, `source`, and `target`. It also accepts `src` and `dst` as endpoint column names.
+- Both files accept a label column named `label` or `kind`. Extra columns become properties. Numeric and boolean values are inferred, empty fields are missing, and a `:string` suffix on a column name forces text. Identifiers remain strings and parallel edges keep their distinct IDs.
+
+For example, the following inputs define one labeled edge between accounts.
+
+```csv
+id,kind
+acct-1,Account
+acct-2,Account
+```
+
+```csv
+id,src,dst,kind,cents
+transfer-1,acct-1,acct-2,transfer,500
+```
+
+#### Benchmark configurations
+
+Open the **Benchmark** tab, choose **Load Benchmark**, and select the [example benchmark JSON](gMark/client/resources/example-benchmark.json). Select a query variant to see its statement. The tab validates and previews the manifest. Timing runs will use these settings once a benchmark runner is added.
+
+A benchmark JSON is a reusable recipe for one dataset and a specific set of queries. Keep the graph data in its original files. The manifest references those files and groups equivalent query variants so they can be compared under the same settings. The existing workload XML continues to define how gMark generates queries.
+
+| Field | Contents |
+| --- | --- |
+| `schemaVersion` | Required. Currently `1`. |
+| `name`, `description` | A required display name and an optional description. |
+| `dataset` | `format` is `edge` or `csv`. `path` points to the graph file or the folder containing `nodes.csv` and `edges.csv`. Relative paths are resolved from the JSON file's directory. |
+| `runs` | Optional. `warmups` defaults to 1 and can be zero. `iterations` defaults to 5 and must be positive. These counts apply to each variant. |
+| `queries` | One or more cases. Each has a unique `id`, a `family` such as `shortest-path`, and a `variants` object mapping languages to query statements. |
+
+Use `gql` or `pgq` for either dataset format. An `edge` dataset also accepts `cpq` and `rpq`. Include only the language variants available for a case. The loader checks the statements against gMark's parsers. It checks that the dataset files are readable, with graph parsing deferred until evaluation.
 
 #### Workload Generation
 When using gMark on the command line for workload generation the following arguments are supported:
@@ -91,16 +157,23 @@ usage: gmark workload [-c <file>] [-f] [-h] [-o <folder>] [-s <syntax>]
  -f,--force             Overwrite existing files if present.
  -h,--help              Prints this help text.
  -o,--output <folder>   The folder to write the generated output to.
- -s,--syntax <syntax>   The concrete syntax(es) to output (sql and/or formal).
+ -s,--syntax <syntax>   The concrete syntax(es) to output (sql, formal, xml, gql, or sql-pgq).
 ```
 
-For example, a workload of queries in SQL format can be generated using:
+For example, export one workload in SQL, GQL, and SQL/PGQ:
 
 ```sh
-gmark workload -c config.xml -o ./output -s sql
+gmark workload -c config.xml -o ./output -s sql gql sql-pgq
 ```
 
-An example configuration XML file can be found both [in this repository](gMark/client/example.xml) and in the graphical interface of the standalone executable. The example RPQ workload configuration files included in the original gMark repository are also compatible and can be found [in the use-cases folder](https://github.com/gbagan/gmark/tree/master/use-cases).
+Generated CPQ workloads export to the `gql` and `sql-pgq` subfolders. In the desktop app, **Save Workload** includes both formats. Run exported queries on the corresponding gMark `.edge` graph. Boolean queries return one row with `matched = true` when the pattern exists, or zero rows otherwise.
+
+```sh
+gmark evaluate -l gql -g ./graph.edge -w ./output/workload-0/gql
+gmark evaluate -l pgq -g ./graph.edge -w ./output/workload-0/sql-pgq
+```
+
+An example configuration XML file can be found both [in this repository](gMark/client/resources/example.xml) and in the graphical interface of the standalone executable. The example RPQ workload configuration files included in the original gMark repository are also compatible and can be found [in the use-cases folder](https://github.com/gbagan/gmark/tree/master/use-cases).
 
 ### Executable download
 gMark is available as a standalone portable executable that has both a graphical interface and a command line interface. The graphical interface will only be launched when no command line arguments are passed. This version of gMark requires Java 25 or higher to run.

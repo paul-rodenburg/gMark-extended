@@ -32,6 +32,10 @@ public enum ConcreteSyntax{
 	 * SQL query output.
 	 */
 	SQL("sql", "sql", OutputSQL::toSQL),
+	/** GQL query output. */
+	GQL("gql", "gql", OutputGQL::toGQL),
+	/** SQL/PGQ query output. */
+	PGQ("sql-pgq", "sql", OutputPGQ::toPGQ),
 	/**
 	 * Formal syntax output.
 	 */

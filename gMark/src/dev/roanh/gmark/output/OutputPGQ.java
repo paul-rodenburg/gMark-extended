@@ -29,7 +29,7 @@ public final class OutputPGQ{
 	}
 
 	public static String toPGQ(Query query){
-		// TODO Lower the query body with GraphPatternLowering and render GRAPH_TABLE and COLUMNS.
-		throw new UnsupportedOperationException("SQL/PGQ workload export is not implemented yet.");
+		var lowered = GraphPatternLowering.lower(query);
+		return "SELECT DISTINCT * FROM GRAPH_TABLE (gmark MATCH " + lowered.patterns() + " COLUMNS (" + lowered.columns() + "))";
 	}
 }

@@ -29,7 +29,7 @@ public final class OutputGQL{
 	}
 
 	public static String toGQL(Query query){
-		// TODO Lower the query body with GraphPatternLowering and render MATCH and RETURN.
-		throw new UnsupportedOperationException("GQL workload export is not implemented yet.");
+		var lowered = GraphPatternLowering.lower(query);
+		return "MATCH " + lowered.patterns() + " RETURN DISTINCT " + lowered.columns();
 	}
 }

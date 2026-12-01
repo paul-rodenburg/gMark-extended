@@ -18,42 +18,118 @@
  */
 package dev.roanh.gmark.lang.gql;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import dev.roanh.gmark.ast.OperationType;
 import dev.roanh.gmark.ast.QueryTree;
 import dev.roanh.gmark.lang.generic.GraphPattern;
 import dev.roanh.gmark.lang.generic.GraphPattern.Direction;
-import dev.roanh.gmark.lang.generic.GraphPattern.Node;
+import dev.roanh.gmark.lang.gql.MatchPlan.Fixed;
+import dev.roanh.gmark.lang.gql.MatchPlan.Repeat;
+import dev.roanh.gmark.lang.gql.MatchPlan.Term;
+import dev.roanh.gmark.lang.gql.MatchPlan.Value;
 import dev.roanh.gmark.util.IndentWriter;
 
 /**
- * A GQL MATCH path and its RETURN clause.
+ * A property-graph match and its RETURN clause.
  */
-public record QueryGQL(GraphPattern pattern, List<Projection> projections, boolean distinct) implements GQL{
+public record QueryGQL(MatchPlan plan, List<Projection> projections, boolean distinct) implements GQL{
+
+	public QueryGQL(GraphPattern pattern, List<Projection> projections, boolean distinct){
+		this(new MatchPlan(List.of(new Fixed(pattern)), List.of()), projections, distinct);
+	}
 
 	public QueryGQL{
-		Objects.requireNonNull(pattern, "pattern");
+		Objects.requireNonNull(plan, "plan");
 		projections = List.copyOf(projections);
+		if(plan.terms().isEmpty()){
+			throw new IllegalArgumentException("MATCH requires at least one pattern.");
+		}
 		if(projections.isEmpty()){
 			throw new IllegalArgumentException("RETURN requires at least one expression.");
 		}
-
 		Map<String, Boolean> variables = new HashMap<>();
+		Set<String> paths = new HashSet<>();
+		for(Term term : plan.terms()){
+			switch(term){
+				case Fixed fixed -> register(variables, fixed.pattern());
+				case Repeat repeat -> {
+					register(variables, repeat.start().variable(), true);
+					register(variables, repeat.end().variable(), true);
+					if(repeat.shortestPath().isPresent() && !paths.add(repeat.shortestPath().orElseThrow())){
+						throw new IllegalArgumentException("A shortest-path name must be unique.");
+					}
+					if(repeat.shortestPath().isEmpty() && !distinct){
+						throw new IllegalArgumentException("Repeated reachability requires DISTINCT projection.");
+					}
+					validateMotif(repeat);
+				}
+			}
+		}
+		if(paths.stream().anyMatch(variables::containsKey)){
+			throw new IllegalArgumentException("A path name must differ from graph element names.");
+		}
+		validateFilters(plan, variables);
+		for(Projection projection : projections){
+			if(!projection.constant() && !(projection.length() ? paths : variables.keySet()).contains(projection.variable())){
+				throw new IllegalArgumentException("Unknown RETURN variable: " + projection.variable());
+			}
+		}
+	}
+
+	@Override
+	public GraphPattern pattern(){
+		return switch(plan.terms().getFirst()){
+			case Fixed fixed -> fixed.pattern();
+			case Repeat repeat -> repeat.body();
+		};
+	}
+
+	private static void validateMotif(Repeat repeat){
+		if(repeat.motif() == null){
+			return;
+		}
+		Map<String, Boolean> inner = new HashMap<>();
+		for(Term term : repeat.motif().terms()){
+			if(!(term instanceof Fixed fixed)){
+				throw new IllegalArgumentException("Nested repetition inside a motif is not supported.");
+			}
+			register(inner, fixed.pattern());
+		}
+		GraphPattern first = repeat.body();
+		var end = first.steps().isEmpty() ? first.start() : first.steps().getLast().next();
+		if(first.start().variable().isEmpty() || end.variable().isEmpty()){
+			throw new IllegalArgumentException("Name the endpoints of the first pattern inside a repeated motif.");
+		}
+		validateFilters(repeat.motif(), inner);
+	}
+
+	private static void validateFilters(MatchPlan plan, Map<String, Boolean> known){
+		for(var filter : plan.filters()){
+			validateValue(filter.left(), known);
+			validateValue(filter.right(), known);
+		}
+	}
+
+	private static void validateValue(Value value, Map<String, Boolean> known){
+		if(value != null && value.variable() != null && !known.containsKey(value.variable())){
+			throw new IllegalArgumentException("Unknown WHERE variable: " + value.variable());
+		}
+	}
+
+	private static void register(Map<String, Boolean> variables, GraphPattern pattern){
 		register(variables, pattern.start().variable(), true);
 		for(var step : pattern.steps()){
 			register(variables, step.edge().variable(), false);
 			register(variables, step.next().variable(), true);
-		}
-		for(Projection projection : projections){
-			if(!variables.containsKey(projection.variable())){
-				throw new IllegalArgumentException("Unknown RETURN variable: " + projection.variable());
-			}
 		}
 	}
 
@@ -68,24 +144,60 @@ public record QueryGQL(GraphPattern pattern, List<Projection> projections, boole
 
 	@Override
 	public String toFormalSyntax(){
-		StringBuilder query = new StringBuilder("MATCH ").append(formatNode(pattern.start()));
-		for(var step : pattern.steps()){
-			var edge = step.edge();
-			query.append(edge.direction() == Direction.INCOMING ? "<-[" : "-[");
-			query.append(formatElement(edge.variable(), edge.label()));
-			query.append(edge.direction() == Direction.OUTGOING ? "]->" : "]-");
-			query.append(formatNode(step.next()));
-		}
-
-		query.append(distinct ? " RETURN DISTINCT " : " RETURN ");
-		query.append(projections.stream().map(projection->ParserGQL.formatIdentifier(projection.variable()) +
-			projection.property().map(name->"." + ParserGQL.formatIdentifier(name)).orElse("") +
-			projection.alias().map(name->" AS " + ParserGQL.formatIdentifier(name)).orElse(""))
-			.collect(Collectors.joining(", ")));
-		return query.toString();
+		return "MATCH " + formatPlan(plan) + (distinct ? " RETURN DISTINCT " : " RETURN ") +
+			projections.stream().map(QueryGQL::formatProjection).collect(Collectors.joining(", "));
 	}
 
-	private static String formatNode(Node node){
+	private static String formatPlan(MatchPlan plan){
+		String patterns = plan.terms().stream().map(QueryGQL::formatTerm).collect(Collectors.joining(", "));
+		if(plan.filters().isEmpty()){
+			return patterns;
+		}
+		return patterns + " WHERE " + plan.filters().stream().map(filter->formatValue(filter.left()) + " " +
+			filter.operator() + (filter.right() == null ? "" : " " + formatValue(filter.right())))
+			.collect(Collectors.joining(" AND "));
+	}
+
+	private static String formatTerm(Term term){
+		if(term instanceof Fixed fixed){
+			StringBuilder text = new StringBuilder(formatNode(fixed.pattern().start()));
+			for(var step : fixed.pattern().steps()){
+				text.append(formatEdge(step.edge())).append(formatNode(step.next()));
+			}
+			return text.toString();
+		}
+		Repeat repeat = (Repeat)term;
+		String shortest = repeat.shortestPath().map(name->ParserGQL.formatIdentifier(name) + " = ANY SHORTEST ").orElse("");
+		String body = repeat.motif() == null ? formatEdge(repeat.edge().steps().getFirst().edge()) : "(" + formatPlan(repeat.motif()) + ")";
+		return shortest + formatNode(repeat.start()) + body +
+			"{" + repeat.min() + "," + (repeat.max() == null ? "" : repeat.max()) + "}" + formatNode(repeat.end());
+	}
+
+	private static String formatEdge(GraphPattern.Edge edge){
+		return (edge.direction() == Direction.INCOMING ? "<-[" : "-[") + formatElement(edge.variable(), edge.label()) +
+			(edge.direction() == Direction.OUTGOING ? "]->" : "]-");
+	}
+
+	private static String formatProjection(Projection projection){
+		String variable = ParserGQL.formatIdentifier(projection.variable());
+		String expression = projection.constant() ? "TRUE" : projection.length() ? "PATH_LENGTH(" + variable + ")" :
+			variable + projection.property().map(name->"." + ParserGQL.formatIdentifier(name)).orElse("");
+		return expression + projection.alias().map(name->" AS " + ParserGQL.formatIdentifier(name)).orElse("");
+	}
+
+	private static String formatValue(Value value){
+		if(value.variable() != null){
+			return ParserGQL.formatIdentifier(value.variable()) + "." + ParserGQL.formatIdentifier(value.property());
+		}
+		return switch(value.literal()){
+			case null -> "NULL";
+			case BigDecimal number -> number.toPlainString();
+			case String text -> "'" + text.replace("'", "''") + "'";
+			default -> value.literal().toString();
+		};
+	}
+
+	private static String formatNode(GraphPattern.Node node){
 		return "(" + formatElement(node.variable(), node.label()) + ")";
 	}
 

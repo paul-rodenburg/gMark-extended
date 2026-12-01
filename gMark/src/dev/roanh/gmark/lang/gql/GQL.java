@@ -29,11 +29,15 @@ import dev.roanh.gmark.lang.QueryLanguageSyntax;
 import dev.roanh.gmark.lang.generic.GraphPattern;
 
 /**
- * A read-only GQL query over a fixed-length graph pattern.
+ * A read-only GQL query over property graph patterns.
  */
 public interface GQL extends QueryLanguageSyntax{
 
 	GraphPattern pattern();
+
+	default MatchPlan plan(){
+		return new MatchPlan(List.of(new MatchPlan.Fixed(pattern())), List.of());
+	}
 
 	List<Projection> projections();
 
@@ -47,7 +51,11 @@ public interface GQL extends QueryLanguageSyntax{
 	/**
 	 * A returned graph element or one of its properties.
 	 */
-	public record Projection(String variable, Optional<String> property, Optional<String> alias){
+	public record Projection(String variable, Optional<String> property, Optional<String> alias, boolean length, boolean constant){
+		public Projection(String variable, Optional<String> property, Optional<String> alias){
+			this(variable, property, alias, false, false);
+		}
+
 		public Projection{
 			Objects.requireNonNull(variable, "variable");
 			Objects.requireNonNull(property, "property");
@@ -55,7 +63,8 @@ public interface GQL extends QueryLanguageSyntax{
 		}
 
 		public String columnName(){
-			return alias.orElseGet(()->variable + property.map(name->"." + name).orElse(""));
+			return alias.orElseGet(()->constant ? "true" : length ? "path_length(" + variable + ")" :
+				variable + property.map(name->"." + name).orElse(""));
 		}
 	}
 }
