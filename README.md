@@ -175,6 +175,10 @@ gmark evaluate -l pgq -g ./graph.edge -w ./output/workload-0/sql-pgq
 
 An example configuration XML file can be found both [in this repository](gMark/client/resources/example.xml) and in the graphical interface of the standalone executable. The example RPQ workload configuration files included in the original gMark repository are also compatible and can be found [in the use-cases folder](https://github.com/gbagan/gmark/tree/master/use-cases).
 
+Load the example XML in **Query Generation**, then click **Generate queries** on **GQL Workload 2** for `MATCH ... RETURN` statements or on **SQL/PGQ Workload 3** for `GRAPH_TABLE` statements. **Save generated workload** writes these formats under `gql` and `sql-pgq`. The CLI writes GQL for `type="gql"` and SQL/PGQ for `type="pgq"` by default.
+
+Both workload types use the shared schema-based pattern generator. Optional `<diameter max="4"/>` and `<recursion max="2"/>` elements under `<size>` control conjunct construction and default to those values. Generated queries use numeric labels such as `L0` for `.edge` data, and SQL/PGQ statements refer to the local graph as `gmark`. A repeated multi-edge motif uses gMark syntax.
+
 ### Executable download
 gMark is available as a standalone portable executable that has both a graphical interface and a command line interface. The graphical interface will only be launched when no command line arguments are passed. This version of gMark requires Java 25 or higher to run.
    

@@ -21,9 +21,14 @@ package dev.roanh.gmark.client;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.UnsupportedFlavorException;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,6 +41,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
+import javax.swing.TransferHandler;
 
 import dev.roanh.gmark.exception.ConfigException;
 import dev.roanh.gmark.exception.GenerationException;
@@ -46,6 +52,8 @@ import dev.roanh.gmark.gen.workload.OutputWriter;
 import dev.roanh.gmark.gen.workload.QueryGenerator;
 import dev.roanh.gmark.gen.workload.QueryGenerator.ProgressListener;
 import dev.roanh.gmark.gen.workload.Workload;
+import dev.roanh.gmark.gen.workload.gql.WorkloadGQL;
+import dev.roanh.gmark.gen.workload.pgq.WorkloadPGQ;
 import dev.roanh.gmark.output.ConcreteSyntax;
 import dev.roanh.gmark.query.Query;
 import dev.roanh.gmark.query.QuerySet;
@@ -97,8 +105,9 @@ public class QueryTab extends JPanel{
 		super(new BorderLayout());
 		
 		info.setBorder(BorderFactory.createTitledBorder("Workload Info"));
-		info.add(new JLabel("No configuration file selected, please open one..."));
+		info.add(new JLabel("Drop a workload XML file here or choose Open Configuration."));
 		this.add(info, BorderLayout.PAGE_START);
+		setTransferHandler(new ConfigurationDropHandler());
 
 		queries.setBorder(BorderFactory.createTitledBorder("Queries"));
 		queries.add(new JLabel("No workload generated, please generate one..."), BorderLayout.PAGE_START);
@@ -123,18 +132,18 @@ public class QueryTab extends JPanel{
 	 * the user for a folder to save to.
 	 */
 	private void saveWorkload(){
-		synchronized(data){
-			Path folder = Dialog.showFolderOpenDialog();
-			
-			try{
-				if(!Util.isEmpty(folder) && !Dialog.showConfirmDialog("The selected folder is not empty, some files\nmay be overwritten, do you want to continue?")){
-					return;
-				}
-				
-				OutputWriter.writeGeneratedQueries(data, folder, Arrays.asList(ConcreteSyntax.values()), true);
-			}catch(IOException e){
-				Dialog.showErrorDialog("Failed to save queries: " + e.getMessage());
+		QuerySet workload = data;
+		Path folder = Dialog.showFolderOpenDialog();
+		if(folder == null){
+			return;
+		}
+		try{
+			if(!Util.isEmpty(folder) && !Dialog.showConfirmDialog("The selected folder is not empty, some files\nmay be overwritten, do you want to continue?")){
+				return;
 			}
+			OutputWriter.writeGeneratedQueries(workload, folder, Arrays.asList(ConcreteSyntax.values()), true);
+		}catch(IOException e){
+			Dialog.showErrorDialog("Failed to save queries: " + e.getMessage());
 		}
 	}
 	
@@ -144,33 +153,87 @@ public class QueryTab extends JPanel{
 	private void openWorkload(){
 		Path file = Dialog.showFileOpenDialog(XML_EXT);
 		if(file != null){
-			try{
-				Configuration config = ConfigParser.parse(file);
-				info.removeAll();
-				for(Workload wl : config.getWorkloads()){
-					JPanel wlInfo = new JPanel(new BorderLayout());
-					wlInfo.setBorder(BorderFactory.createTitledBorder(wl.getType().getName() + " Workload " + wl.getID()));
+			loadWorkload(file);
+		}
+	}
 
-					JPanel details = new JPanel(new GridLayout(0, 1));
-					details.add(new JLabel("Size: " + wl.getSize()));
-					details.add(new JLabel("Conjuncts: " + wl.getMinConjuncts() + " - " + wl.getMaxConjuncts()));
-					details.add(new JLabel("Arity: " + wl.getMinArity() + " - " + wl.getMaxArity()));
-					details.add(new JLabel("Multiplicity (star probablility): " + wl.getStarProbability()));
-					details.add(new JLabel("Selectivity: " + wl.getSelectivities().stream().map(Selectivity::getName).reduce((a, b)->a + ", " + b).orElse("-")));
-					details.add(new JLabel("Shapes: " + wl.getShapes().stream().map(QueryShape::getName).reduce((a, b)->a + ", " + b).orElse("-")));
-					wlInfo.add(details, BorderLayout.CENTER);
+	private final class ConfigurationDropHandler extends TransferHandler{
+		private static final long serialVersionUID = 1L;
 
-					JButton gen = new JButton("Generate queries");
-					wlInfo.add(gen, BorderLayout.PAGE_END);
-					gen.addActionListener(_->genWorkload(wl));
-
-					info.add(wlInfo);
-				}
-				this.revalidate();
-				this.repaint();
-			}catch(ConfigException e){
-				Dialog.showErrorDialog("Failed to load configuration file: " + e.getMessage());
+		@Override
+		public boolean canImport(TransferSupport support){
+			if(!support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)){
+				return false;
 			}
+			if(support.isDrop()){
+				if((support.getSourceDropActions() & COPY) == 0){
+					return false;
+				}
+				support.setDropAction(COPY);
+			}
+			return true;
+		}
+
+		@Override
+		public boolean importData(TransferSupport support){
+			if(!canImport(support)){
+				return false;
+			}
+			try{
+				Object data = support.getTransferable().getTransferData(DataFlavor.javaFileListFlavor);
+				if(data instanceof List<?> files && files.size() == 1 && files.getFirst() instanceof File file &&
+					file.isFile() && file.getName().toLowerCase(Locale.ROOT).endsWith(".xml")){
+					loadWorkload(file.toPath());
+					return true;
+				}
+				Dialog.showErrorDialog("Drop one workload XML file.");
+			}catch(UnsupportedFlavorException | IOException e){
+				Dialog.showErrorDialog("Failed to read the dropped file: " + e.getMessage());
+			}
+			return false;
+		}
+	}
+
+	void loadWorkload(Path file){
+		try{
+			Configuration config = ConfigParser.parse(file);
+			info.removeAll();
+			for(Workload wl : config.getWorkloads()){
+				JPanel wlInfo = new JPanel(new BorderLayout());
+				wlInfo.setBorder(BorderFactory.createTitledBorder(wl.getType().getName() + " Workload " + wl.getID()));
+
+				JPanel details = new JPanel(new GridLayout(0, 1));
+				details.add(new JLabel("Size: " + wl.getSize()));
+				details.add(new JLabel("Conjuncts: " + wl.getMinConjuncts() + " - " + wl.getMaxConjuncts()));
+				details.add(new JLabel("Arity: " + wl.getMinArity() + " - " + wl.getMaxArity()));
+				details.add(new JLabel("Multiplicity (star probability): " + wl.getStarProbability()));
+				details.add(new JLabel("Selectivity: " + wl.getSelectivities().stream().map(Selectivity::getName).reduce((a, b)->a + ", " + b).orElse("-")));
+				details.add(new JLabel("Shapes: " + wl.getShapes().stream().map(QueryShape::getName).reduce((a, b)->a + ", " + b).orElse("-")));
+				if(wl instanceof WorkloadPGQ pgq){
+					details.add(new JLabel("Maximum diameter: " + pgq.getMaxSelectivityGraphLength()));
+					details.add(new JLabel("Maximum recursion: " + pgq.getMaxRecursion()));
+				}
+				if(wl instanceof WorkloadGQL gql){
+					details.add(new JLabel("Maximum diameter: " + gql.getMaxSelectivityGraphLength()));
+					details.add(new JLabel("Maximum recursion: " + gql.getMaxRecursion()));
+				}
+				wlInfo.add(details, BorderLayout.CENTER);
+
+				boolean supported = wl.getType().supportsGeneration();
+				JButton gen = new JButton(supported ? "Generate queries" : "Generation unavailable");
+				gen.setEnabled(supported);
+				if(!supported){
+					gen.setToolTipText(wl.getType().getName() + " workload generation is not yet implemented.");
+				}
+				wlInfo.add(gen, BorderLayout.PAGE_END);
+				gen.addActionListener(_->genWorkload(wl));
+
+				info.add(wlInfo);
+			}
+			this.revalidate();
+			this.repaint();
+		}catch(ConfigException e){
+			Dialog.showErrorDialog("Failed to load configuration file: " + e.getMessage());
 		}
 	}
 
@@ -197,24 +260,31 @@ public class QueryTab extends JPanel{
 				});
 				
 				QuerySet queryData = QueryGenerator.generateQueries(wl, listener);
-				synchronized(this){
-					data = queryData;
-				}
+				var preview = switch(wl.getType()){
+					case GQL -> ConcreteSyntax.GQL;
+					case PGQ -> ConcreteSyntax.PGQ;
+					default -> ConcreteSyntax.SQL;
+				};
+				var statements = queryData.getQueries().stream().map(preview::convert).toList();
 				
 				SwingUtilities.invokeLater(()->{
+					data = queryData;
 					queries.removeAll();
 					JTabbedPane queryTabs = new JTabbedPane();
 					for(int i = 0; i < data.size(); i++){
 						Query query = data.get(i);
 
-						JTextArea sql = new JTextArea(query.toSQL());
+						JTextArea sql = new JTextArea(statements.get(i));
 						sql.setLineWrap(true);
 						sql.setEditable(false);
+						// Let file drops reach the tab while keeping text copying enabled.
+						sql.setDropTarget(null);
 						sql.setBackground(this.getBackground());
 
 						JTextArea rule = new JTextArea(query.toString());
 						rule.setLineWrap(true);
 						rule.setEditable(false);
+						rule.setDropTarget(null);
 						rule.setBackground(this.getBackground());
 
 						JPanel queryTab = new JPanel(new BorderLayout());
@@ -225,7 +295,7 @@ public class QueryTab extends JPanel{
 					}
 					
 					JPanel details = new JPanel(new GridLayout(0, 1));
-					details.add(new JLabel("Generation Time: " + (data.getGenerationTime() / 1000) + "ms"));
+					details.add(new JLabel("Generation Time: " + data.getGenerationTime() + "ms"));
 					details.add(new JLabel("Arity: " + data.getMinArity() + " - " + data.getMaxArity() + " (" + data.getBinaryQueryCount() + " queries are binary)"));
 					details.add(new JLabel("Number of conjuncts: " + data.getMinConjuncts() + " - " + data.getMaxConjuncts()));
 					
@@ -254,8 +324,8 @@ public class QueryTab extends JPanel{
 					queries.revalidate();
 					queries.repaint();
 				});
-			}catch(GenerationException e){
-				Dialog.showErrorDialog("Failed to generate queries: " + e.getMessage());
+			}catch(GenerationException | IllegalArgumentException e){
+				SwingUtilities.invokeLater(()->Dialog.showErrorDialog("Failed to generate queries: " + e.getMessage()));
 			}
 		});
 	}

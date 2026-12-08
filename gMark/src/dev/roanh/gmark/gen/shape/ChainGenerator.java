@@ -58,7 +58,6 @@ public class ChainGenerator extends ShapeGenerator{
 		List<PathSegment> path = gSel.generateRandomPath(selectivity, conjunctNum, workload.getStarProbability());
 		
 		List<Variable> variables = createVariables(conjunctNum + 1);
-		variables.add(new Variable(0));
 		for(int i = 0; i < conjunctNum; i++){
 			PathSegment segment = path.get(i);
 			conjuncts.add(conjGen.generateConjunct(

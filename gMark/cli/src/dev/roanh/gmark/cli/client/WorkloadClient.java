@@ -38,7 +38,6 @@ import dev.roanh.gmark.gen.workload.Configuration;
 import dev.roanh.gmark.gen.workload.OutputWriter;
 import dev.roanh.gmark.gen.workload.QueryGenerator;
 import dev.roanh.gmark.gen.workload.Workload;
-import dev.roanh.gmark.gen.workload.WorkloadType;
 import dev.roanh.gmark.output.ConcreteSyntax;
 import dev.roanh.gmark.query.QuerySet;
 import dev.roanh.gmark.util.Util;
@@ -112,8 +111,8 @@ public final class WorkloadClient extends CommandLineClient{
 			}
 
 			for(Workload workload : config.getWorkloads()){
-				if(workload.getType() == WorkloadType.RPQ){
-					System.out.println("Generating RPQ workloads is not supported yet, skipping workload with ID " + workload.getID());
+				if(!workload.getType().supportsGeneration()){
+					System.out.println("Generating " + workload.getType().getName() + " workloads is not supported yet, skipping workload with ID " + workload.getID());
 					continue;
 				}
 
@@ -122,7 +121,17 @@ public final class WorkloadClient extends CommandLineClient{
 				Files.createDirectories(folder);
 				try{
 					QuerySet queries = QueryGenerator.generateQueries(workload, new ProgressReporter());
-					OutputWriter.writeGeneratedQueries(queries, folder, syntaxes, cli.hasOption('f'));
+					var workloadSyntax = switch(workload.getType()){
+						case GQL -> ConcreteSyntax.GQL;
+						case PGQ -> ConcreteSyntax.PGQ;
+						default -> null;
+					};
+					List<ConcreteSyntax> formats = syntaxes;
+					if(workloadSyntax != null && !formats.contains(workloadSyntax)){
+						formats = new ArrayList<>(syntaxes);
+						formats.add(workloadSyntax);
+					}
+					OutputWriter.writeGeneratedQueries(queries, folder, formats, cli.hasOption('f'));
 					System.out.println("Queries generated and saved, query generation took " + queries.getGenerationTime() + "ms.");
 				}catch(GenerationException e){
 					System.out.println("An error occurred while generating queries: " + e.getMessage());

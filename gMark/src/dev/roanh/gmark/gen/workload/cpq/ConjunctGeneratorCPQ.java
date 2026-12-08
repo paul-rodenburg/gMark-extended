@@ -60,7 +60,16 @@ public class ConjunctGeneratorCPQ implements ConjunctGenerator{
 	
 	@Override
 	public Conjunct generateConjunct(SelectivityGraph gSel, SelectivityType start, SelectivityType end, Variable source, Variable target, boolean star) throws GenerationException{
-		EdgeGraph graph = new EdgeGraph(gs, workload.getMaxDiameter(), start, end, workload.getMaxRecursion());
+		return generatePattern(gs, start, end, source, target, star, workload.getMaxDiameter(), workload.getMaxRecursion());
+	}
+
+	/**
+	 * Draws a schema-compatible pattern for a conjunct. The same representation
+	 * can be rendered as a CPQ or as a SQL/PGQ graph pattern.
+	 */
+	public static ConjunctCPQ generatePattern(SchemaGraph schema, SelectivityType start, SelectivityType end,
+		Variable source, Variable target, boolean star, int diameter, int recursion) throws GenerationException{
+		EdgeGraph graph = new EdgeGraph(schema, diameter, start, end, recursion);
 		List<GraphNode<EdgeGraphData, Void>> path = graph.drawPath();
 		
 		assert !path.isEmpty() : "path is not allowed not be empty!";

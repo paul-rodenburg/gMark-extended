@@ -24,6 +24,8 @@ import java.util.function.BiFunction;
 import org.w3c.dom.Element;
 
 import dev.roanh.gmark.gen.workload.cpq.WorkloadCPQ;
+import dev.roanh.gmark.gen.workload.gql.WorkloadGQL;
+import dev.roanh.gmark.gen.workload.pgq.WorkloadPGQ;
 import dev.roanh.gmark.gen.workload.rpq.WorkloadRPQ;
 import dev.roanh.gmark.type.schema.Schema;
 
@@ -37,22 +39,27 @@ public enum WorkloadType{
 	 * Implementation of a workload that uses regular
 	 * path queries (RPQ) to fill conjuncts.
 	 */
-	RPQ("rpq", WorkloadRPQ::new),
+	RPQ("rpq", WorkloadRPQ::new, false),
 	/**
 	 * Implementation of a workload that uses conjunctive
 	 * path queries (CPQ) to fill conjuncts.
 	 */
-	CPQ("cpq", WorkloadCPQ::new);
+	CPQ("cpq", WorkloadCPQ::new, true),
+	/** Workload configuration for native GQL generation. */
+	GQL("gql", WorkloadGQL::new, true),
+	/** Workload configuration for native SQL/PGQ generation. */
+	PGQ("pgq", WorkloadPGQ::new, true);
 	
 	/**
 	 * The ID of this workload (as used in configuration files).
 	 */
-	private String id;
+	private final String id;
+	private final boolean generationSupported;
 	/**
 	 * A function to construct a new workload of this type
 	 * from a given configuration file element and graph schema.
 	 */
-	private BiFunction<Element, Schema, Workload> constructor;
+	private final BiFunction<Element, Schema, Workload> constructor;
 
 	/**
 	 * Constructs a new workload type with the given
@@ -60,8 +67,10 @@ public enum WorkloadType{
 	 * instance from a configuration file element and graph schema.
 	 * @param id The workload ID.
 	 * @param ctor The workload instance constructor.
+	 * @param generationSupported Whether the workload can currently be generated.
 	 */
-	private WorkloadType(String id, BiFunction<Element, Schema, Workload> ctor){
+	private WorkloadType(String id, BiFunction<Element, Schema, Workload> ctor, boolean generationSupported){
+		this.generationSupported = generationSupported;
 		this.id = id;
 		this.constructor = ctor;
 	}
@@ -71,9 +80,17 @@ public enum WorkloadType{
 	 * @return The display name of this workload type.
 	 */
 	public String getName(){
-		return id.toUpperCase(Locale.ROOT);
+		return this == PGQ ? "SQL/PGQ" : id.toUpperCase(Locale.ROOT);
 	}
 	
+	/**
+	 * Checks whether query generation is implemented for this workload type.
+	 * @return True when the workload can be generated.
+	 */
+	public boolean supportsGeneration(){
+		return generationSupported;
+	}
+
 	/**
 	 * The ID of this workload type as used in configuration files.
 	 * @return The ID of this workload type.

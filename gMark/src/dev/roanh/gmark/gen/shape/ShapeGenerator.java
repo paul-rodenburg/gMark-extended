@@ -106,8 +106,13 @@ public abstract class ShapeGenerator{
 	 * @param maxVariables The maximum number of variables
 	 *        the generated arity can never be more than this.
 	 * @return The randomly generated arity.
+	 * @throws GenerationException When the shape provides too few variables.
 	 */
-	protected int randomArity(int maxVariables){
-		return Util.uniformRandom(workload.getMinArity(), Math.max(workload.getMaxArity(), maxVariables));
+	protected int randomArity(int maxVariables) throws GenerationException{
+		int upperBound = Math.min(workload.getMaxArity(), maxVariables);
+		if(upperBound < workload.getMinArity()){
+			throw new GenerationException("The generated shape has too few variables for the minimum arity.");
+		}
+		return Util.uniformRandom(workload.getMinArity(), upperBound);
 	}
 }
