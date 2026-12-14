@@ -19,7 +19,7 @@
 package dev.roanh.gmark.gen.workload;
 
 import java.util.Arrays;
-import java.util.HashSet;
+import java.util.EnumSet;
 import java.util.Set;
 
 import org.w3c.dom.Element;
@@ -76,12 +76,12 @@ public abstract class Workload implements IDable{
 	 * Set of valid queries shapes for queries
 	 * generated in this workload.
 	 */
-	private Set<QueryShape> shapes = new HashSet<QueryShape>();
+	private Set<QueryShape> shapes = EnumSet.noneOf(QueryShape.class);
 	/**
 	 * Set of valid query selectivities for queries
 	 * generated in this workload.
 	 */
-	private Set<Selectivity> selectivities = new HashSet<Selectivity>();
+	private Set<Selectivity> selectivities = EnumSet.noneOf(Selectivity.class);
 	/**
 	 * The graph schema this workload should be generated on.
 	 */

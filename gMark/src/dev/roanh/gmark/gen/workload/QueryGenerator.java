@@ -100,6 +100,18 @@ public final class QueryGenerator{
 	public static QuerySet generateQueries(Workload workload, ProgressListener listener) throws GenerationException{
 		return generateQueries(workload, workload.getSize(), listener);
 	}
+
+	/**
+	 * Generates a workload using a fresh random sequence for the given seed.
+	 * @param workload The workload configuration.
+	 * @param seed The seed to use for this workload.
+	 * @param listener The optional progress listener.
+	 * @return The generated queries.
+	 * @throws GenerationException When generation fails.
+	 */
+	public static QuerySet generateSeededQueries(Workload workload, long seed, ProgressListener listener) throws GenerationException{
+		return Util.withRandomSeed(seed, ()->generateQueries(workload, listener));
+	}
 	
 	/**
 	 * Generates a workload of the given number of queries

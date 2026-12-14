@@ -35,6 +35,7 @@ import java.util.concurrent.Executors;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
@@ -97,6 +98,9 @@ public class QueryTab extends JPanel{
 	 * The most recently generated set of queries.
 	 */
 	private QuerySet data = null;
+	private Long generationSeed;
+	private final JLabel seedStatus = new JLabel("Seed: Random");
+	private final JButton clearSeed = new JButton("Clear Seed");
 
 	/**
 	 * Constructs a new query tab.
@@ -114,7 +118,6 @@ public class QueryTab extends JPanel{
 		this.add(queries, BorderLayout.CENTER);
 		
 		JPanel buttons = new JPanel(new GridLayout(1, 0));
-		buttons.setBorder(BorderFactory.createTitledBorder("Controls"));
 		
 		JButton open = new JButton("Open Configuration");
 		buttons.add(open);
@@ -124,7 +127,38 @@ public class QueryTab extends JPanel{
 		buttons.add(save);
 		save.addActionListener(_->saveWorkload());
 		
-		this.add(buttons, BorderLayout.PAGE_END);
+		JButton setSeed = new JButton("Set Seed");
+		setSeed.addActionListener(_->promptForSeed());
+		clearSeed.setEnabled(false);
+		clearSeed.addActionListener(_->setGenerationSeed(null));
+		JPanel seedControls = new JPanel(new FlowLayout(FlowLayout.LEADING));
+		seedControls.add(setSeed);
+		seedControls.add(clearSeed);
+		seedControls.add(seedStatus);
+
+		JPanel controls = new JPanel(new BorderLayout());
+		controls.setBorder(BorderFactory.createTitledBorder("Controls"));
+		controls.add(buttons, BorderLayout.PAGE_START);
+		controls.add(seedControls, BorderLayout.CENTER);
+		this.add(controls, BorderLayout.PAGE_END);
+	}
+
+	private void promptForSeed(){
+		String input = JOptionPane.showInputDialog(this, "Enter a signed 64-bit integer seed.",
+			generationSeed == null ? "" : generationSeed.toString());
+		if(input != null){
+			try{
+				setGenerationSeed(Long.parseLong(input.strip()));
+			}catch(NumberFormatException e){
+				Dialog.showErrorDialog("The seed must be a signed 64-bit integer.");
+			}
+		}
+	}
+
+	private void setGenerationSeed(Long seed){
+		generationSeed = seed;
+		seedStatus.setText("Seed: " + (seed == null ? "Random" : seed));
+		clearSeed.setEnabled(seed != null);
 	}
 	
 	/**
@@ -242,6 +276,7 @@ public class QueryTab extends JPanel{
 	 * @param wl The workload to generate queries for.
 	 */
 	private void genWorkload(Workload wl){
+		Long seed = generationSeed;
 		executor.execute(()->{
 			try{
 				JProgressBar progress = new JProgressBar(0, wl.getSize());
@@ -259,7 +294,8 @@ public class QueryTab extends JPanel{
 					queries.repaint();
 				});
 				
-				QuerySet queryData = QueryGenerator.generateQueries(wl, listener);
+				QuerySet queryData = seed == null ? QueryGenerator.generateQueries(wl, listener) :
+					QueryGenerator.generateSeededQueries(wl, seed, listener);
 				var preview = switch(wl.getType()){
 					case GQL -> ConcreteSyntax.GQL;
 					case PGQ -> ConcreteSyntax.PGQ;
@@ -295,6 +331,7 @@ public class QueryTab extends JPanel{
 					}
 					
 					JPanel details = new JPanel(new GridLayout(0, 1));
+					details.add(new JLabel("Generation seed: " + (seed == null ? "Random" : seed)));
 					details.add(new JLabel("Generation Time: " + data.getGenerationTime() + "ms"));
 					details.add(new JLabel("Arity: " + data.getMinArity() + " - " + data.getMaxArity() + " (" + data.getBinaryQueryCount() + " queries are binary)"));
 					details.add(new JLabel("Number of conjuncts: " + data.getMinConjuncts() + " - " + data.getMaxConjuncts()));

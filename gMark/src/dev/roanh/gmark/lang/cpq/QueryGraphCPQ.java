@@ -22,7 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -57,11 +57,11 @@ public class QueryGraphCPQ{
 	/**
 	 * The set of vertices for this query graph.
 	 */
-	private final Set<Vertex> vertices = new HashSet<Vertex>();
+	private final Set<Vertex> vertices = new LinkedHashSet<Vertex>();
 	/**
 	 * The set of edges for this query graph.
 	 */
-	private final Set<Edge> edges = new HashSet<Edge>();
+	private final Set<Edge> edges = new LinkedHashSet<Edge>();
 	/**
 	 * The source vertex of the CPQ.
 	 */
@@ -93,7 +93,7 @@ public class QueryGraphCPQ{
 		this.target = target;
 		vertices.add(source);
 		vertices.add(target);
-		fid = new HashSet<Pair>();
+		fid = new LinkedHashSet<Pair>();
 		fid.add(new Pair(source, target));
 	}
 	
@@ -109,7 +109,7 @@ public class QueryGraphCPQ{
 		this.target = target;
 		vertices.add(source);
 		vertices.add(target);
-		fid = new HashSet<Pair>();
+		fid = new LinkedHashSet<Pair>();
 		
 		if(label.isInverse()){
 			edges.add(new Edge(target, source, label.getInverse()));

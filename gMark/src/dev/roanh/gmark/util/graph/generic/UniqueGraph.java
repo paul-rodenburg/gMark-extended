@@ -20,7 +20,7 @@ package dev.roanh.gmark.util.graph.generic;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -370,11 +370,11 @@ public class UniqueGraph<V, E>{
 		/**
 		 * The edges departing from this node.
 		 */
-		private Set<GraphEdge<V, E>> out = new HashSet<GraphEdge<V, E>>();
+		private Set<GraphEdge<V, E>> out = new LinkedHashSet<GraphEdge<V, E>>();
 		/**
 		 * The edges ending at this node.
 		 */
-		private Set<GraphEdge<V, E>> in = new HashSet<GraphEdge<V, E>>();
+		private Set<GraphEdge<V, E>> in = new LinkedHashSet<GraphEdge<V, E>>();
 		/**
 		 * The data stored at this node, this also
 		 * uniquely identifies this node in the entire graph.

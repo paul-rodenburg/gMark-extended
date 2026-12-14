@@ -152,12 +152,13 @@ Use `gql` or `pgq` for either dataset format. An `edge` dataset also accepts `cp
 When using gMark on the command line for workload generation the following arguments are supported:
 
 ```
-usage: gmark workload [-c <file>] [-f] [-h] [-o <folder>] [-s <syntax>]
+usage: gmark workload [-c <file>] [-f] [-h] [-o <folder>] [-s <syntax>] [--seed <integer>]
  -c,--config <file>     The workload and graph configuration file.
  -f,--force             Overwrite existing files if present.
  -h,--help              Prints this help text.
  -o,--output <folder>   The folder to write the generated output to.
  -s,--syntax <syntax>   The concrete syntax(es) to output (sql, formal, xml, gql, or sql-pgq).
+    --seed <integer>    The seed for reproducible query generation.
 ```
 
 For example, export one workload in SQL, GQL, and SQL/PGQ:
@@ -165,6 +166,8 @@ For example, export one workload in SQL, GQL, and SQL/PGQ:
 ```sh
 gmark workload -c config.xml -o ./output -s sql gql sql-pgq
 ```
+
+Add `--seed 42` to reproduce the queries in each workload with the same configuration and gMark version. The CLI starts each workload with that seed, so a workload generated on its own produces the same queries. In **Query Generation**, use **Set Seed** to enter a signed 64-bit integer and **Clear Seed** to return to random generation. The results show the seed used for that run.
 
 Generated CPQ workloads export to the `gql` and `sql-pgq` subfolders. In the desktop app, **Save Workload** includes both formats. Run exported queries on the corresponding gMark `.edge` graph. Boolean queries return one row with `matched = true` when the pattern exists, or zero rows otherwise.
 

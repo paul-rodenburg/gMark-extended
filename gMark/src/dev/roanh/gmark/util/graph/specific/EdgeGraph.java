@@ -21,7 +21,7 @@ package dev.roanh.gmark.util.graph.specific;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
@@ -312,7 +312,7 @@ public class EdgeGraph extends UniqueGraph<EdgeGraphData, Void>{
 	 * @see #reverseIdentity
 	 */
 	private Set<IntersectionData> findParallel(){
-		Set<IntersectionData> parallel = new HashSet<IntersectionData>();
+		Set<IntersectionData> parallel = new LinkedHashSet<IntersectionData>();
 		
 		for(GraphNode<EdgeGraphData, Void> node : getNodes()){
 			if(!node.getInEdges().isEmpty()){

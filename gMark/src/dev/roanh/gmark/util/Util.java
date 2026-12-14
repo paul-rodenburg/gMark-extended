@@ -95,6 +95,25 @@ public final class Util{
 	public static void setRandomSeed(long seed){
 		random.get().setSeed(seed);
 	}
+
+	/**
+	 * Runs an operation with a fresh seeded random source on the current thread.
+	 * The previous random source is restored when the operation finishes.
+	 */
+	public static <T, E extends Exception> T withRandomSeed(long seed, RandomOperation<T, E> operation) throws E{
+		Random previous = random.get();
+		random.set(new Random(seed));
+		try{
+			return operation.run();
+		}finally{
+			random.set(previous);
+		}
+	}
+
+	@FunctionalInterface
+	public interface RandomOperation<T, E extends Exception>{
+		T run() throws E;
+	}
 	
 	/**
 	 * Selects an element at random from the given list.

@@ -133,7 +133,7 @@
 		<multiplicity star="0.5" />
 		<arity min="1" max="2" />
 		<selectivity linear="1" />
-		<type chain="1" />
+		<type chain="1" star="1" />
 	</workload>
 
 	<!-- SQL/PGQ query workload. -->
@@ -146,6 +146,6 @@
 		<multiplicity star="0.5" />
 		<arity min="1" max="2" />
 		<selectivity linear="1" />
-		<type chain="1" />
+		<type chain="1" star="1" starchain="1" />
 	</workload>
 </generator>

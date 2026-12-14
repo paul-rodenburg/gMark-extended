@@ -52,7 +52,7 @@ class GQLWorkloadTest{
 		assertEquals(2, workload.getMaxRecursion());
 
 		var queries = workload.generateQueries();
-		assertEquals(10, queries.size());
+		assertEquals(workload.getSize(), queries.size());
 		var input = new IntGraph(1, 4);
 		for(int label = 0; label < 4; label++){
 			input.addEdge(0, 0, label);
@@ -71,8 +71,8 @@ class GQLWorkloadTest{
 	@Test
 	void rejectsMalformedGqlBoundsWithAGqlDiagnostic() throws Exception{
 		String xml = Files.readString(Path.of("client/resources/example.xml"));
-		String target = "<workload id=\"2\" size=\"10\" type=\"gql\">\n\t\t<size>";
-		xml = xml.replace(target, target + "\n\t\t\t<diameter max=\"invalid\"/>");
+		xml = xml.replaceFirst("(<workload\\b[^>]*\\btype=\"gql\"[^>]*>\\s*<size>)",
+			"$1\n\t\t\t<diameter max=\"invalid\"/>");
 		try(var input = new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))){
 			var error = assertThrows(ConfigException.class, ()->ConfigParser.parse(input));
 			assertTrue(error.getMessage().contains("GQL diameter requires an integer max."), error.getMessage());

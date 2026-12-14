@@ -30,6 +30,7 @@ import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.Option;
 
 import dev.roanh.gmark.cli.CommandLineClient;
+import dev.roanh.gmark.cli.InputException;
 import dev.roanh.gmark.cli.ProgressReporter;
 import dev.roanh.gmark.exception.ConfigException;
 import dev.roanh.gmark.exception.GenerationException;
@@ -63,6 +64,7 @@ public final class WorkloadClient extends CommandLineClient{
 			"workload",
 			Option.builder("c").longOpt("config").hasArg().argName("file").desc("The workload and graph configuration file.").build(),
 			Option.builder("s").longOpt("syntax").hasArgs().argName("syntax").desc("The concrete syntax(es) to output (sql, formal, xml, gql, or sql-pgq).").build(),
+			Option.builder().longOpt("seed").hasArg().argName("integer").desc("The seed for reproducible query generation.").build(),
 			Option.builder("o").longOpt("output").hasArg().argName("folder").desc("The folder to write the generated output to.").build(),
 			Option.builder("f").longOpt("force").desc("Overwrite existing files if present.").build()
 		);
@@ -73,21 +75,30 @@ public final class WorkloadClient extends CommandLineClient{
 	 * @param cli The command line argument.
 	 */
 	@Override
-	protected void handleInput(CommandLine cli){
+	protected void handleInput(CommandLine cli) throws InputException{
 		if(!cli.hasOption('o')){
 			System.out.println("No output folder specified.");
 		}else if(!cli.hasOption('c')){
 			System.out.println("No configuration file provided.");
 		}else{
-			handleConfigurationInput(cli);
+			Long seed = null;
+			if(cli.hasOption("seed")){
+				try{
+					seed = Long.parseLong(cli.getOptionValue("seed"));
+				}catch(NumberFormatException e){
+					throw new InputException("The seed must be a signed 64-bit integer.");
+				}
+			}
+			handleConfigurationInput(cli, seed);
 		}
 	}
 	
 	/**
 	 * Handles input when a complete configuration file is provided.
 	 * @param cli The command line arguments.
+	 * @param seed The optional query generation seed.
 	 */
-	private void handleConfigurationInput(CommandLine cli){
+	private void handleConfigurationInput(CommandLine cli, Long seed){
 		try{
 			Configuration config = ConfigParser.parse(Paths.get(cli.getOptionValue('c')));
 			Path output = Paths.get(cli.getOptionValue('o'));
@@ -116,11 +127,14 @@ public final class WorkloadClient extends CommandLineClient{
 					continue;
 				}
 
-				System.out.println("Generating queries for workload with ID " + workload.getID());
+				System.out.println("Generating queries for workload with ID " + workload.getID() +
+					(seed == null ? "" : " using seed " + seed));
 				Path folder = output.resolve("workload-" + workload.getID());
 				Files.createDirectories(folder);
 				try{
-					QuerySet queries = QueryGenerator.generateQueries(workload, new ProgressReporter());
+					var progress = new ProgressReporter();
+					QuerySet queries = seed == null ? QueryGenerator.generateQueries(workload, progress) :
+						QueryGenerator.generateSeededQueries(workload, seed, progress);
 					var workloadSyntax = switch(workload.getType()){
 						case GQL -> ConcreteSyntax.GQL;
 						case PGQ -> ConcreteSyntax.PGQ;
