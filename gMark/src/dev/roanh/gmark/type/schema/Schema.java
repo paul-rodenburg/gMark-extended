@@ -19,6 +19,7 @@
 package dev.roanh.gmark.type.schema;
 
 import java.util.List;
+import java.util.Map;
 
 import dev.roanh.gmark.gen.workload.Configuration;
 import dev.roanh.gmark.util.graph.specific.ConfigGraph;
@@ -40,6 +41,8 @@ public class Schema{
 	 * List of schema edge configurations.
 	 */
 	private List<Edge> edges;
+	public enum PropertyType{ NUMBER, STRING, BOOLEAN }
+	private final Map<String, PropertyType> properties;
 	/**
 	 * List of all valid edge predicates.
 	 */
@@ -57,11 +60,21 @@ public class Schema{
 	 * @param predicates The list of edge predicates.
 	 */
 	public Schema(List<Edge> edges, List<Type> types, List<Predicate> predicates){
+		this(edges, types, predicates, Map.of());
+	}
+
+	public Schema(List<Edge> edges, List<Type> types, List<Predicate> predicates, Map<String, PropertyType> properties){
+		this.properties = Map.copyOf(properties);
 		this.edges = edges;
 		this.types = types;
 		this.predicates = predicates;
 	}
 	
+	/** Global node and edge property names available to navigation filters. */
+	public Map<String, PropertyType> getProperties(){
+		return properties;
+	}
+
 	/**
 	 * Gets all predicates for this schema.
 	 * @return All predicates (edge labels).

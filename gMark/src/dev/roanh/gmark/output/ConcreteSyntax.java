@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.function.Function;
 
 import dev.roanh.gmark.query.Query;
+import dev.roanh.gmark.query.QuerySet;
 
 /**
  * Enum defining concrete output syntaxes for generated queries.
@@ -98,6 +99,11 @@ public enum ConcreteSyntax{
 		return extension;
 	}
 	
+	/** Plain relational SQL cannot express the additional navigation constraints. */
+	public boolean supports(QuerySet queries){
+		return this != SQL || queries.getQueries().stream().noneMatch(q->q.getNavigation() != null);
+	}
+
 	/**
 	 * Converts the given query to this syntax.
 	 * @param query The query to convert.

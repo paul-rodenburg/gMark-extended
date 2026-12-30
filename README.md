@@ -92,7 +92,7 @@ WHERE a.id = 0 AND c.id <> a.id
 RETURN DISTINCT b.id, c.id
 ```
 
-Quantify a single anonymous edge with `*`, `+`, `?`, `{n}`, `{min,max}`, or `{min,}`. Repetition matches walks, which may revisit nodes and edges. For reachability, use `DISTINCT` to return endpoint results. Use `p = ANY SHORTEST` and `PATH_LENGTH(p)` for the minimum number of steps within the specified bounds for each matching endpoint pair.
+Quantify a single anonymous edge with `*`, `+`, `?`, `{n}`, `{min,max}`, or `{min,}`. Repetition matches walks, which may revisit nodes and edges. For reachability, use `DISTINCT` to return endpoint results. Use `p = ANY SHORTEST` and `PATH_LENGTH(p)` for the minimum number of edges within the specified bounds for each matching endpoint pair.
 
 ```gql
 MATCH p = ANY SHORTEST (a)-[:L0]->+(b)
@@ -100,7 +100,7 @@ WHERE a.id = 0 AND b.id = 5
 RETURN PATH_LENGTH(p) AS hops
 ```
 
-gMark also supports repeating a conjunctive motif. The first inner pattern names the motif's entry and exit, and subsequent inner patterns can constrain that step. Inner variables are local to the motif. Bounds and shortest-path lengths count motif repetitions.
+gMark also supports repeating a conjunctive motif. The first inner pattern names the motif's entry and exit, and subsequent inner patterns can constrain that step. Inner variables are local to the motif. Bounds count motif repetitions. `PATH_LENGTH` counts the edges followed by the first inner pattern, so a motif that follows two edges adds two per repetition. The other inner patterns add nothing.
 
 ```gql
 MATCH (a:Account) ((x)-[e:transfer]->(y),
@@ -180,7 +180,28 @@ An example configuration XML file can be found both [in this repository](gMark/c
 
 Load the example XML in **Query Generation**, then click **Generate queries** on **GQL Workload 2** for `MATCH ... RETURN` statements or on **SQL/PGQ Workload 3** for `GRAPH_TABLE` statements. **Save generated workload** writes these formats under `gql` and `sql-pgq`. The CLI writes GQL for `type="gql"` and SQL/PGQ for `type="pgq"` by default.
 
-Both workload types use the shared schema-based pattern generator. Optional `<diameter max="4"/>` and `<recursion max="2"/>` elements under `<size>` control conjunct construction and default to those values. Generated queries use numeric labels such as `L0` for `.edge` data, and SQL/PGQ statements refer to the local graph as `gmark`. A repeated multi-edge motif uses gMark syntax.
+Both workload types use the shared schema-based pattern generator. Optional `<diameter max="4"/>` and `<recursion max="2"/>` elements under `<size>` control conjunct construction and default to those values. Generated queries use numeric labels such as `L0` for `.edge` data, and SQL/PGQ statements refer to the local graph as `gmark`. Unbounded repetitions are exported with `ANY SHORTEST`, because GQL and SQL/PGQ require a path selection there. A repeated motif with joined constraints uses gMark syntax.
+
+#### Generating navigation queries
+
+Open or drop [example.xml](gMark/client/resources/example.xml) in **Query Generation**. Choose **GQL Workload 4** or **SQL/PGQ Workload 5**, set seed `42`, and generate. These workloads use identical settings. Each chooses one eligible condition per query, skipping identity relations. The other conditions keep their original multiplicity. Omit `navigation` for the original CPQ-based generation.
+
+```xml
+<navigation>
+    <repetition min="1" max="4"/>
+    <shortest probability="0.5"/>
+    <repeatedPattern probability="0.5"/>
+    <propertyFilter probability="0.75" target="target" property="id" operator="&gt;=" value="3"/>
+</navigation>
+```
+
+- Bounds count applications of the entire selected condition. Use `max="*"` for no upper bound. Without explicit bounds, shortest and repeated multi-edge steps default to zero or more. A filter alone preserves the original multiplicity.
+- `shortest` adds `ANY SHORTEST` and a distance column for the selected condition. The configured arity counts projected vertex variables. A distance can therefore add one extra column. It counts edges, not steps.
+- `repeatedPattern` chooses between a multi-edge step and a single edge. Add `kind="joined"` to require an additional joined constraint in the multi-edge case. If the element is omitted, either size is eligible. Sampling retries incompatible CPQs and reports an error if no compatible step is found within the retry limit.
+- Each probability is an independent draw per query. A present option defaults to probability 1. Set all three to 1 to exercise the combined features on every query.
+- A filter checks each step's `source` or `target` vertex, or its first traversed `edge`. Declare the property in `<schema>`, for example `<property owner="node" name="id" type="number"/>`. Supported owners are `node` and `edge`, with types `number`, `string` and `boolean`. The graph must supply the actual values. A zero-step match traverses no edges and bypasses the step filter.
+- The UI saves both graph formats, formal text and XML. Plain SQL export is skipped for workloads containing navigation constraints. Repeated groups with joined constraints use gMark-specific syntax.
+
 
 ### Executable download
 gMark is available as a standalone portable executable that has both a graphical interface and a command line interface. The graphical interface will only be launched when no command line arguments are passed. This version of gMark requires Java 25 or higher to run.

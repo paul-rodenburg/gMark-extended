@@ -139,7 +139,20 @@ public final class ConfigParser{
 			});
 		});
 		
-		return new Schema(edges, types, predicates);
+		Map<String, Schema.PropertyType> properties = new HashMap<>();
+		stream(elem, "property").forEach(property->{
+			String owner = property.getAttribute("owner");
+			String name = property.getAttribute("name");
+			if(!(owner.equals("node") || owner.equals("edge")) || !name.matches("[A-Za-z_][A-Za-z0-9_]*")){
+				throw new IllegalArgumentException("Expected a node or edge property with a valid name.");
+			}
+			String key = owner + "." + name;
+			var type = Schema.PropertyType.valueOf(property.getAttribute("type").toUpperCase(java.util.Locale.ROOT));
+			if(properties.putIfAbsent(key, type) != null){
+				throw new IllegalArgumentException("Duplicate property: " + key);
+			}
+		});
+		return new Schema(edges, types, predicates, properties);
 	}
 	
 	/**

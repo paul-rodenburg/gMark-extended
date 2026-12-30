@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -56,6 +57,7 @@ import dev.roanh.gmark.gen.workload.Workload;
 import dev.roanh.gmark.gen.workload.gql.WorkloadGQL;
 import dev.roanh.gmark.gen.workload.pgq.WorkloadPGQ;
 import dev.roanh.gmark.output.ConcreteSyntax;
+import dev.roanh.gmark.query.PathSelection;
 import dev.roanh.gmark.query.Query;
 import dev.roanh.gmark.query.QuerySet;
 import dev.roanh.gmark.type.Selectivity;
@@ -232,11 +234,14 @@ public class QueryTab extends JPanel{
 		try{
 			Configuration config = ConfigParser.parse(file);
 			info.removeAll();
+			JTabbedPane workloads = new JTabbedPane();
+			workloads.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
+			info.add(workloads);
 			for(Workload wl : config.getWorkloads()){
 				JPanel wlInfo = new JPanel(new BorderLayout());
-				wlInfo.setBorder(BorderFactory.createTitledBorder(wl.getType().getName() + " Workload " + wl.getID()));
+				String title = wl.getType().getName() + " Workload " + wl.getID();
 
-				JPanel details = new JPanel(new GridLayout(0, 1));
+				JPanel details = new JPanel(new GridLayout(0, 2));
 				details.add(new JLabel("Size: " + wl.getSize()));
 				details.add(new JLabel("Conjuncts: " + wl.getMinConjuncts() + " - " + wl.getMaxConjuncts()));
 				details.add(new JLabel("Arity: " + wl.getMinArity() + " - " + wl.getMaxArity()));
@@ -251,6 +256,14 @@ public class QueryTab extends JPanel{
 					details.add(new JLabel("Maximum diameter: " + gql.getMaxSelectivityGraphLength()));
 					details.add(new JLabel("Maximum recursion: " + gql.getMaxRecursion()));
 				}
+				if(wl.getNavigation() != null){
+					var options = wl.getNavigation();
+					title += " • Navigation";
+					if(options.bounds() != null) details.add(new JLabel("Step bounds: " + options.bounds().quantifier()));
+					details.add(new JLabel("Shortest probability: " + options.shortest()));
+					if(options.repeatedPattern() != null) details.add(new JLabel((options.joined() ? "Joined pattern" : "Multi-edge") + " probability: " + options.repeatedPattern()));
+					if(options.filter() != null) details.add(new JLabel("Step filter: " + options.filter() + " (probability " + options.filterProbability() + ")"));
+				}
 				wlInfo.add(details, BorderLayout.CENTER);
 
 				boolean supported = wl.getType().supportsGeneration();
@@ -262,7 +275,7 @@ public class QueryTab extends JPanel{
 				wlInfo.add(gen, BorderLayout.PAGE_END);
 				gen.addActionListener(_->genWorkload(wl));
 
-				info.add(wlInfo);
+				workloads.addTab(title, wlInfo);
 			}
 			this.revalidate();
 			this.repaint();
@@ -307,6 +320,7 @@ public class QueryTab extends JPanel{
 					data = queryData;
 					queries.removeAll();
 					JTabbedPane queryTabs = new JTabbedPane();
+					queryTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
 					for(int i = 0; i < data.size(); i++){
 						Query query = data.get(i);
 
@@ -333,7 +347,14 @@ public class QueryTab extends JPanel{
 					JPanel details = new JPanel(new GridLayout(0, 1));
 					details.add(new JLabel("Generation seed: " + (seed == null ? "Random" : seed)));
 					details.add(new JLabel("Generation Time: " + data.getGenerationTime() + "ms"));
-					details.add(new JLabel("Arity: " + data.getMinArity() + " - " + data.getMaxArity() + " (" + data.getBinaryQueryCount() + " queries are binary)"));
+					details.add(new JLabel("Projected variables: " + data.getMinArity() + " - " + data.getMaxArity() + " (" + data.getBinaryQueryCount() + " queries are binary)"));
+					if(wl.getNavigation() != null){
+						var steps = data.getQueries().stream().map(Query::getNavigation).filter(Objects::nonNull).toList();
+						long shortest = steps.stream().filter(s->s.selection() == PathSelection.ANY_SHORTEST).count();
+						long filters = steps.stream().filter(s->s.filter().isPresent()).count();
+						details.add(new JLabel("Navigation: " + steps.size() + " queries, " + shortest +
+							" with a distance column, " + filters + " with a step filter"));
+					}
 					details.add(new JLabel("Number of conjuncts: " + data.getMinConjuncts() + " - " + data.getMaxConjuncts()));
 					
 					StringBuilder buffer = new StringBuilder("Shapes: ");

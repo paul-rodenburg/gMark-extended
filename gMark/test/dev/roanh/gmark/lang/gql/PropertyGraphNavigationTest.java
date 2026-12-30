@@ -78,6 +78,21 @@ class PropertyGraphNavigationTest{
 	}
 
 	@Test
+	void shortestPathLengthCountsEdgesOfMultiEdgeSteps(){
+		var input = new IntGraph(5, 2);
+		for(int i = 0; i < 4; i++){
+			input.addEdge(i, i + 1, 0);
+			input.addEdge(i, i + 1, 1);
+		}
+		var graph = PropertyGraph.fromIntGraph(input);
+		assertEquals(Set.of(List.of(0, 0), List.of(2, 2), List.of(4, 4)), rows(graph,
+			"MATCH p = ANY SHORTEST (a) ((x)-[:L0]->(m)-[:L0]->(y)){0,2} (b) WHERE a.id = 0 RETURN b.id, PATH_LENGTH(p)"));
+		// The joined edge constrains each step but is not part of the path.
+		assertEquals(Set.of(List.of(1, 1), List.of(2, 2)), rows(graph,
+			"MATCH p = ANY SHORTEST (a) ((x)-[:L0]->(y), (x)-[:L1]->(y)){1,2} (b) WHERE a.id = 0 RETURN b.id, PATH_LENGTH(p)"));
+	}
+
+	@Test
 	void csvPreservesPropertiesAndFiltersEveryMotifStep(@TempDir Path directory) throws IOException{
 		Path input = directory.resolve("nodes.csv");
 		Files.writeString(input, """

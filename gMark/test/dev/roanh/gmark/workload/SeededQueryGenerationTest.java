@@ -59,7 +59,7 @@ class SeededQueryGenerationTest{
 		var queries = QueryGenerator.generateSeededQueries(workload, seed, null);
 		assertSame(random, Util.getRandom());
 		assertEquals(workload.getSize(), queries.size());
-		return Arrays.stream(ConcreteSyntax.values()).map(syntax->
+		return Arrays.stream(ConcreteSyntax.values()).filter(syntax->syntax.supports(queries)).map(syntax->
 			queries.getQueries().stream().map(syntax::convert).toList()).toList();
 	}
 }

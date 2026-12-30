@@ -20,6 +20,7 @@ package dev.roanh.gmark.gen.workload;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import dev.roanh.gmark.exception.GenerationException;
 import dev.roanh.gmark.gen.shape.ShapeGenerator;
@@ -57,16 +58,7 @@ public final class QueryGenerator{
 		
 		ShapeGenerator gen = Util.selectRandom(workload.getShapes()).getQueryGenerator(workload);
 		
-		int fails = 0;
-		while(fails < ERROR_BOUND){
-			try{
-				return gen.generateQuery();
-			}catch(GenerationException e){
-				fails++;
-			}
-		}
-		
-		throw new GenerationException("Failed to generate a query due to too many failed attempts.");
+		return generate(workload, ()->gen);
 	}
 	
 	/**
@@ -135,26 +127,33 @@ public final class QueryGenerator{
 		List<ShapeGenerator> generators = workload.getShapes().stream().map(s->s.getQueryGenerator(workload)).toList();
 		List<Query> queries = new ArrayList<Query>(n);
 		
-		int fails = 0;
-		while(queries.size() < n && fails < ERROR_BOUND){
-			try{
-				queries.add(Util.selectRandom(generators).generateQuery());
-			}catch(Exception e){
-				fails++;
-				continue;
-			}
-			
-			fails = 0;
+		while(queries.size() < n){
+			queries.add(generate(workload, ()->Util.selectRandom(generators)));
 			if(listener != null){
 				listener.update(queries.size(), n);
 			}
 		}
-		
-		if(fails != 0){
-			throw new GenerationException("Failed to generate a query due to too many failed attempts.");
-		}else{
-			return new QuerySet(queries, System.currentTimeMillis() - start);
+		return new QuerySet(queries, System.currentTimeMillis() - start);
+	}
+
+	private static Query generate(Workload workload, Supplier<ShapeGenerator> generators) throws GenerationException{
+		var request = workload.getNavigation() == null ? null : workload.getNavigation().sample();
+		// Intersections can be much rarer than simple paths in a schema.
+		int limit = request != null && request.joined() ? 10 * ERROR_BOUND : ERROR_BOUND;
+		GenerationException cause = null;
+		for(int attempt = 0; attempt < limit; attempt++){
+			try{
+				var query = generators.get().generateQuery();
+				if(request == null) return query;
+				var result = request.apply(query);
+				if(result.isPresent()) return result.get();
+			}catch(GenerationException e){
+				cause = e;
+			}
 		}
+		throw new GenerationException(request == null ? "Failed to generate a query due to too many failed attempts." :
+			"No compatible navigation step after " + limit +
+			" attempts. Check the schema, diameter, multiplicity and repeatedPattern settings.", cause);
 	}
 	
 	/**

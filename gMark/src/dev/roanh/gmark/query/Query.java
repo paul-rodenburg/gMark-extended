@@ -49,6 +49,11 @@ public class Query implements OutputSQL, OutputFormal, OutputXML{
 	 * The body for this query.
 	 */
 	private QueryBody body;
+	private final NavigationConstraints navigation;
+
+	public NavigationConstraints getNavigation(){
+		return navigation;
+	}
 	
 	/**
 	 * Constructs a new query with a single body made up of the given
@@ -69,6 +74,11 @@ public class Query implements OutputSQL, OutputFormal, OutputXML{
 	 * @param variables The projected query variables.
 	 */
 	public Query(QueryBody body, List<Variable> variables){
+		this(body, variables, null);
+	}
+
+	public Query(QueryBody body, List<Variable> variables, NavigationConstraints navigation){
+		this.navigation = navigation;
 		this.body = body;
 		this.variables = variables;
 	}
@@ -135,6 +145,7 @@ public class Query implements OutputSQL, OutputFormal, OutputXML{
 		buffer.append(QueryLanguageSyntax.CHAR_ASSIGN);
 		buffer.append(" ");
 		buffer.append(body.toString());
+		if(navigation != null) buffer.append(" [").append(navigation).append("]");
 		return buffer.toString();
 	}
 	
@@ -155,6 +166,13 @@ public class Query implements OutputSQL, OutputFormal, OutputXML{
 		});
 		writer.println(2, "</head>");
 		
+		if(navigation != null){
+			writer.println("<navigation conjunct=\"" + navigation.conjunct() + "\" bounds=\"" +
+				navigation.bounds().quantifier() + "\" selection=\"" + navigation.selection() + "\">", 2);
+			navigation.filter().ifPresent(filter->writer.println("<filter>" + filter.toString()
+				.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</filter>"));
+			writer.println(2, "</navigation>");
+		}
 		writer.println("<bodies>", 2);
 		body.writeXML(writer);
 		writer.println(2, "</bodies>");
@@ -164,6 +182,9 @@ public class Query implements OutputSQL, OutputFormal, OutputXML{
 	
 	@Override
 	public void writeSQL(IndentWriter writer){
+		if(navigation != null){
+			throw new UnsupportedOperationException("Use GQL or SQL/PGQ for navigation queries.");
+		}
 		body.writeSQL(writer);
 		
 		//compile which variables are in which conjuncts

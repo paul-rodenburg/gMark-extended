@@ -181,11 +181,14 @@ public final class PropertyGraphEvaluator{
 				}
 			}
 
+			// Path length counts edges. Every repetition follows the same number of edges, so the
+			// fewest repetitions also give the shortest path. Joined constraints are not on the path.
+			int stepLength = repeat.body().steps().size();
 			endpoints.forEach((id, depth)->{
 				var node = graph.node(id);
 				if(hasLabel(repeat.end().label(), node)){
 					withBinding(repeat.end().variable(), node, ()->{
-						repeat.shortestPath().ifPresent(name->lengths.put(name, depth));
+						repeat.shortestPath().ifPresent(name->lengths.put(name, depth * stepLength));
 						try{
 							match.run();
 						}finally{

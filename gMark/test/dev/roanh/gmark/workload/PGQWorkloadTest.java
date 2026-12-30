@@ -19,6 +19,7 @@
 package dev.roanh.gmark.workload;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.roanh.gmark.eval.PropertyGraph;
 import dev.roanh.gmark.eval.PropertyGraphEvaluator;
+import dev.roanh.gmark.gen.shape.QueryShape;
 import dev.roanh.gmark.gen.workload.ConfigParser;
 import dev.roanh.gmark.gen.workload.pgq.WorkloadPGQ;
 import dev.roanh.gmark.lang.pgq.PGQ;
@@ -67,15 +69,18 @@ class PGQWorkloadTest{
 	void defaultsToTheSharedPatternBoundsAndProjectsBothChainEndpoints() throws Exception{
 		String xml = Files.readString(Path.of("client/resources/example.xml"));
 		int start = xml.indexOf("<workload id=\"3\"");
-		xml = xml.substring(0, start) + xml.substring(start)
-			.replace("<diameter max=\"4\"/>", "")
-			.replace("<recursion max=\"2\"/>", "");
+		int end = xml.indexOf("</workload>", start);
+		String definition = xml.substring(start, end).replaceAll("<(diameter|recursion) [^>]*>", "");
+		assertFalse(definition.contains("<diameter") || definition.contains("<recursion"));
+		xml = xml.substring(0, start) + definition + xml.substring(end);
 		var config = ConfigParser.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
 		var workload = assertInstanceOf(WorkloadPGQ.class, config.getWorkloadByID(3));
 		assertEquals(4, workload.getMaxSelectivityGraphLength());
 		assertEquals(2, workload.getMaxRecursion());
 		workload.setMinArity(2);
 		workload.setMaxArity(2);
+		// Only chains are guaranteed to project the first and last variable.
+		workload.removeShapes(QueryShape.STAR, QueryShape.STARCHAIN);
 		var query = workload.generateSingleQuery();
 		var conjuncts = query.getBody().getConjuncts();
 		assertEquals(List.of(conjuncts.getFirst().getSource(), conjuncts.getLast().getTarget()), query.getVariables());

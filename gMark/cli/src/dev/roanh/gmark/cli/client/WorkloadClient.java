@@ -145,6 +145,9 @@ public final class WorkloadClient extends CommandLineClient{
 						formats = new ArrayList<>(syntaxes);
 						formats.add(workloadSyntax);
 					}
+					if(formats.contains(ConcreteSyntax.SQL) && !ConcreteSyntax.SQL.supports(queries)){
+						System.out.println("Skipping plain SQL for navigation queries. Use sql-pgq for GRAPH_TABLE output.");
+					}
 					OutputWriter.writeGeneratedQueries(queries, folder, formats, cli.hasOption('f'));
 					System.out.println("Queries generated and saved, query generation took " + queries.getGenerationTime() + "ms.");
 				}catch(GenerationException e){

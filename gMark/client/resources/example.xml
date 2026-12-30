@@ -45,6 +45,9 @@
 
 	<!-- graph schema edges -->
 	<schema>
+		<!-- Properties exposed by the bundled integer graph adapter. -->
+		<property owner="node" name="id" type="number"/>
+		<property owner="edge" name="source" type="number"/>
 		<source type="0"> <!-- researcher -->
 			<target type="1" symbol="0" edge_type="0"> <!-- authors a paper -->
 				<indistribution type="gaussian">
@@ -147,5 +150,46 @@
 		<arity min="1" max="2" />
 		<selectivity linear="1" />
 		<type chain="1" star="1" starchain="1" />
+	</workload>
+
+	<!-- Matched navigation workloads. Use the same seed to compare both formats.
+	     Set each probability to 1 to request all features in every query.
+	     Add kind="joined" to repeatedPattern to require additional joined constraints on multi-edge steps. -->
+	<workload id="4" size="50" type="gql">
+		<size>
+			<conjuncts min="1" max="3"/>
+			<diameter max="4"/>
+			<recursion max="2"/>
+		</size>
+		<multiplicity star="0"/>
+		<arity min="2" max="2"/>
+		<selectivity linear="1"/>
+		<type chain="1"/>
+		<navigation>
+			<repetition min="1" max="4"/>
+			<shortest probability="0.5"/>
+			<repeatedPattern probability="0.5"/>
+			<!-- Test the destination of every step. For an edge filter use target="edge" property="source". -->
+			<propertyFilter probability="0.75" target="target" property="id" operator="&gt;=" value="3"/>
+		</navigation>
+	</workload>
+
+	<workload id="5" size="50" type="pgq">
+		<size>
+			<conjuncts min="1" max="3"/>
+			<diameter max="4"/>
+			<recursion max="2"/>
+		</size>
+		<multiplicity star="0"/>
+		<arity min="2" max="2"/>
+		<selectivity linear="1"/>
+		<type chain="1"/>
+		<navigation>
+			<repetition min="1" max="4"/>
+			<shortest probability="0.5"/>
+			<repeatedPattern probability="0.5"/>
+			<!-- Test the destination of every step. For an edge filter use target="edge" property="source". -->
+			<propertyFilter probability="0.75" target="target" property="id" operator="&gt;=" value="3"/>
+		</navigation>
 	</workload>
 </generator>

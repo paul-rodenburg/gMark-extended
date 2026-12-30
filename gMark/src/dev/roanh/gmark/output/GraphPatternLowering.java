@@ -31,6 +31,8 @@ import dev.roanh.gmark.gen.workload.cpq.ConjunctCPQ;
 import dev.roanh.gmark.lang.cpq.QueryGraphCPQ;
 import dev.roanh.gmark.lang.cpq.QueryGraphCPQ.Edge;
 import dev.roanh.gmark.lang.cpq.QueryGraphCPQ.Vertex;
+import dev.roanh.gmark.query.PathSelection;
+import dev.roanh.gmark.query.PropertyFilter;
 import dev.roanh.gmark.query.Query;
 import dev.roanh.gmark.query.Variable;
 
@@ -61,6 +63,7 @@ public final class GraphPatternLowering{
 			}
 		}
 
+		var navigation = query.getNavigation();
 		List<String> patterns = new ArrayList<>();
 		for(int index = 0; index < conjuncts.size(); index++){
 			var part = conjuncts.get(index);
@@ -74,15 +77,25 @@ public final class GraphPatternLowering{
 				vertices.put(vertex, "i" + index + "_" + vertex.getID());
 			}
 
-			if(part.conjunct().hasStar()){
+			if(navigation != null && navigation.conjunct() == index){
+				boolean shortest = navigation.selection() == PathSelection.ANY_SHORTEST;
+				String prefix = shortest ? "p = ANY SHORTEST " : navigation.bounds().max() == null ? anyPath(index) : "";
+				String step;
+				if(graph.getEdges().size() == 1 && navigation.filter().isEmpty()){
+					step = connection(graph.getEdges().iterator().next(), source);
+				}else{
+					step = " (" + motif(graph, vertices, navigation.filter().orElse(null)) + ") ";
+				}
+				patterns.add(prefix + node(start) + step + navigation.bounds().quantifier() + node(end));
+			}else if(part.conjunct().hasStar()){
 				if(source.equals(target)){
 					// The zero-fold repetition already supplies the entire identity relation.
 					patterns.add(node(start));
 				}else if(graph.getEdges().size() == 1){
 					var edge = graph.getEdges().iterator().next();
-					patterns.add(node(start) + connection(edge, source) + "*" + node(end));
+					patterns.add(anyPath(index) + node(start) + connection(edge, source) + "*" + node(end));
 				}else{
-					patterns.add(node(start) + " (" + motif(graph, vertices) + ") * " + node(end));
+					patterns.add(anyPath(index) + node(start) + " (" + motif(graph, vertices, null) + ") * " + node(end));
 				}
 			}else{
 				vertices.put(source, start);
@@ -93,10 +106,21 @@ public final class GraphPatternLowering{
 
 		String columns = query.getVariables().stream().map(var->
 			variable(representative(aliases, var)) + ".id AS " + variable(var)).collect(Collectors.joining(", "));
+		if(navigation != null && navigation.selection() == PathSelection.ANY_SHORTEST){
+			columns = (columns.isEmpty() ? "" : columns + ", ") + "PATH_LENGTH(p) AS distance";
+		}
 		return new Lowered(String.join(", ", patterns), columns.isEmpty() ? "TRUE AS matched" : columns);
 	}
 
-	private static String motif(QueryGraphCPQ graph, Map<Vertex, String> vertices){
+	/**
+	 * Path selection for an unbounded repetition. GQL and SQL/PGQ require one so that cycles
+	 * give finitely many matches. The projected endpoints are distinct, so it keeps the result.
+	 */
+	private static String anyPath(int index){
+		return "p" + index + " = ANY SHORTEST ";
+	}
+
+	private static String motif(QueryGraphCPQ graph, Map<Vertex, String> vertices, PropertyFilter filter){
 		// In a repeated motif the first pattern declares its endpoints. A path
 		// through the conjunct establishes them and the remaining edges constrain it.
 		Vertex source = graph.getSourceVertex();
@@ -128,14 +152,22 @@ public final class GraphPatternLowering{
 		}
 		StringBuilder first = new StringBuilder(node(vertices.get(source)));
 		Vertex current = source;
+		boolean bindEdge = filter != null && filter.target() == PropertyFilter.Target.EDGE;
 		for(var edge : path.reversed()){
 			Vertex next = otherEndpoint(edge, current);
-			first.append(connection(edge, current)).append(node(vertices.get(next)));
+			first.append(connection(edge, current, bindEdge && current.equals(source) ? "e" : "")).append(node(vertices.get(next)));
 			current = next;
 		}
 		var patterns = fixedPatterns(graph, vertices, path);
 		patterns.addFirst(first.toString());
-		return String.join(", ", patterns);
+		String body = String.join(", ", patterns);
+		if(filter == null) return body;
+		String variable = switch(filter.target()){
+			case SOURCE -> vertices.get(source);
+			case TARGET -> vertices.get(target);
+			case EDGE -> "e";
+		};
+		return body + " WHERE " + variable + "." + filter.property() + " " + filter.operator() + " " + filter.literal();
 	}
 
 	private static List<String> fixedPatterns(QueryGraphCPQ graph, Map<Vertex, String> vertices, List<Edge> skip){
@@ -164,7 +196,11 @@ public final class GraphPatternLowering{
 	}
 
 	private static String connection(Edge edge, Vertex vertex){
-		String label = "[:L" + edge.getLabel().getID() + "]";
+		return connection(edge, vertex, "");
+	}
+
+	private static String connection(Edge edge, Vertex vertex, String binding){
+		String label = "[" + binding + ":L" + edge.getLabel().getID() + "]";
 		return edge.getSource().equals(vertex) ? "-" + label + "->" : "<-" + label + "-";
 	}
 

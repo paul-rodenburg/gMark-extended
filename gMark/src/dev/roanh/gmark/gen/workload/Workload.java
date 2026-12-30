@@ -86,6 +86,11 @@ public abstract class Workload implements IDable{
 	 * The graph schema this workload should be generated on.
 	 */
 	private Schema schema;
+	private final NavigationOptions navigation;
+
+	public NavigationOptions getNavigation(){
+		return navigation;
+	}
 	
 	/**
 	 * Constructs a new workload by parsing data used by
@@ -95,6 +100,12 @@ public abstract class Workload implements IDable{
 	 */
 	protected Workload(Element elem, Schema schema){
 		this.schema = schema;
+		var settings = ConfigParser.stream(elem, "navigation").toList();
+		String type = elem.getAttribute("type");
+		if(settings.size() > 1 || (!settings.isEmpty() && !type.equals("gql") && !type.equals("pgq"))){
+			throw new IllegalArgumentException("Only GQL and SQL/PGQ support a single navigation block.");
+		}
+		navigation = settings.isEmpty() ? null : NavigationOptions.parse(settings.getFirst(), schema);
 		id = Integer.parseInt(elem.getAttribute("id"));
 		size = Integer.parseInt(elem.getAttribute("size"));
 		

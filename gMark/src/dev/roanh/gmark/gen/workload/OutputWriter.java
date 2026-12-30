@@ -52,6 +52,9 @@ public final class OutputWriter{
 		write(folder.resolve("workload.xml"), queries.toXML(), overwrite);
 		
 		for(ConcreteSyntax syntax : syntaxes){
+			if(!syntax.supports(queries)){
+				continue;
+			}
 			Path dir = folder.resolve(syntax.getID());
 			Files.createDirectories(dir);
 			for(int i = 0; i < queries.size(); i++){
